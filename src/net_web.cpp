@@ -42,7 +42,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
 
   <div class="card">
     <div class="row"><label>Screen Brightness</label><span class="val" id="scrVal">--</span></div>
-    <input id="scr" type="range" min="0" max="100" value="75"/>
+    <input id="scr" type="range" min="0" max="100" step="5" value="75"/>
     <div class="pills">
       <button onclick="setScr(0)">Blackout</button>
       <button onclick="setScr(1)">1% Ultra</button>
@@ -54,7 +54,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
 
   <div class="card">
     <div class="row"><label>Warm Nightlight (12-bit)</label><span class="val" id="nlVal">--</span></div>
-    <input id="nl" type="range" min="0" max="100" value="0"/>
+    <input id="nl" type="range" min="0" max="100" step="5" value="0"/>
     <div class="pills">
       <button onclick="setNl(0)">Off</button>
       <button onclick="setNl(3)">3% Glow</button>
@@ -100,14 +100,14 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
       <div id="alarms"></div>
     </form>
     <div class="row" style="margin-top:12px;"><label>Alarm Volume</label><span class="val" id="volVal">--</span></div>
-    <input id="vol" type="range" min="0" max="100" value="65"/>
+    <input id="vol" type="range" min="0" max="100" step="5" value="65"/>
     <div class="row" style="margin-top:10px;"><label>Snooze Duration</label><span class="val" id="snzVal">9 min</span></div>
-    <input id="snz" type="range" min="1" max="30" value="9"/>
+    <input id="snz" type="range" min="1" max="30" step="1" value="9"/>
     <div class="row" style="margin-top:10px;">
       <button id="btnSun" onclick="toggle('sunriseFade')">Wake-Up Nightlight Fade</button>
       <span class="val" id="sunVal">30s</span>
     </div>
-    <input id="sunSec" type="range" min="5" max="300" step="5" value="30"/>
+    <input id="sunSec" type="range" min="10" max="300" step="10" value="30"/>
     <div class="pills" id="tones" style="margin-top:10px;">
       <button data-t="0" onclick="setTone(0)">Morning Bell</button>
       <button data-t="1" onclick="setTone(1)">Gentle Chord</button>
@@ -221,6 +221,7 @@ function toggle(k){ push({[k]: S[k]?0:1}); }
 function cycleRot(){ push({rotation: (S.rotation+1)&3}); }
 document.getElementById('scr').addEventListener('input', e=>setScr(e.target.value));
 document.getElementById('nl').addEventListener('input', e=>setNl(e.target.value));
+document.getElementById('vol').addEventListener('input', e=>{ document.getElementById('volVal').textContent = e.target.value + '%'; });
 document.getElementById('vol').addEventListener('change', e=>setVol(e.target.value));
 document.getElementById('snz').addEventListener('input', e=>{ document.getElementById('snzVal').textContent = e.target.value + ' min'; });
 document.getElementById('snz').addEventListener('change', e=>push({snoozeMin:e.target.value}));
