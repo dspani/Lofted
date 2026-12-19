@@ -1,0 +1,600 @@
+#include "net_web.h"
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <Update.h>
+#include <ArduinoOTA.h>
+#include <time.h>
+
+static WebServer g_server(80);
+
+static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Lofted</title>
+<style>
+  :root{--bg:#0e1014;--card:#171a21;--b:#262b36;--fg:#f2efe9;--mut:#8e96a8;--acc:#f5a642;--red:#e5483c;}
+  *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  body{margin:0;background:var(--bg);color:var(--fg);padding:16px;max-width:520px;margin:auto;}
+  h1{font-size:20px;margin:4px 0 2px;letter-spacing:.3px;}
+  .sub{color:var(--mut);font-size:13px;margin-bottom:16px;}
+  .card{background:var(--card);border:1px solid var(--b);border-radius:14px;padding:14px 16px;margin-bottom:12px;}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;}
+  label{font-size:14px;color:var(--fg);}
+  .val{font-family:ui-monospace,monospace;font-size:13px;color:var(--acc);}
+  input[type=range]{width:100%;accent-color:var(--acc);height:6px;}
+  .pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+  button,.pill{background:#222733;color:var(--fg);border:1px solid var(--b);border-radius:8px;padding:7px 11px;font-size:13px;cursor:pointer;}
+  button.on,.pill.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;}
+  button.red.on{background:var(--red);color:#fff;border-color:var(--red);}
+  input[type=text],input[type=password],input[type=time],select{background:#101319;color:var(--fg);border:1px solid var(--b);border-radius:8px;padding:7px 10px;font-size:14px;}
+  .alm{display:grid;grid-template-columns:auto 1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--b);}
+  .alm:last-child{border-bottom:none;}
+  button.del{background:#2a191b;color:#f87171;border-color:#4c2328;padding:6px 9px;font-weight:700;}
+  .ok{color:#4ade80;font-size:13px;}
+</style>
+</head>
+<body>
+  <h1>Lofted</h1>
+  <div class="sub" id="status">Loading...</div>
+
+  <div class="card">
+    <div class="row"><label>Screen Brightness</label><span class="val" id="scrVal">--</span></div>
+    <input id="scr" type="range" min="0" max="100" value="75"/>
+    <div class="pills">
+      <button onclick="setScr(0)">Blackout</button>
+      <button onclick="setScr(1)">1% Ultra</button>
+      <button onclick="setScr(10)">10% Dark</button>
+      <button onclick="setScr(50)">50%</button>
+      <button onclick="setScr(100)">100%</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row"><label>Warm Nightlight (12-bit)</label><span class="val" id="nlVal">--</span></div>
+    <input id="nl" type="range" min="0" max="100" value="0"/>
+    <div class="pills">
+      <button onclick="setNl(0)">Off</button>
+      <button onclick="setNl(3)">3% Glow</button>
+      <button onclick="setNl(25)">25%</button>
+      <button onclick="setNl(60)">60%</button>
+      <button onclick="setNl(100)">100%</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row"><label>Clock Face</label></div>
+    <div class="pills" id="faces">
+      <button data-f="0" onclick="setFace(0)">Minimal Modern</button>
+      <button data-f="1" onclick="setFace(1)">Editorial Serif</button>
+      <button data-f="2" onclick="setFace(2)">Retro Nixie</button>
+      <button data-f="3" onclick="setFace(3)">Ultra-Dark Night</button>
+      <button data-f="4" onclick="setFace(4)">Orbital Horizon</button>
+      <button data-f="5" onclick="setFace(5)">Live Weather</button>
+      <button data-f="6" onclick="setFace(6)">Analog Chrono</button>
+    </div>
+    <div class="row" style="margin-top:12px;">
+      <button id="btnRed" class="red" onclick="toggle('redMode')">Deep Red</button>
+      <button id="btn24" onclick="toggle('use24h')">24H</button>
+      <button id="btnUnit" onclick="toggle('useCelsius')">°F</button>
+      <button id="btnRot" onclick="cycleRot()">Rot: 1</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <form onsubmit="setLocation();return false;">
+      <div class="row"><label>Weather Location</label><span class="val" id="wxLoc">--</span></div>
+      <div class="row">
+        <input id="wxQuery" type="text" placeholder="City or ZIP (e.g. Seattle or 94107)" style="width:100%"/>
+        <button type="submit">Set</button>
+      </div>
+      <div id="wxMsg" class="ok"></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <form onsubmit="saveAlarms();return false;">
+      <div class="row"><label>Alarms</label><button type="submit">Save</button></div>
+      <div id="alarms"></div>
+    </form>
+    <div class="row" style="margin-top:12px;"><label>Alarm Volume</label><span class="val" id="volVal">--</span></div>
+    <input id="vol" type="range" min="0" max="100" value="65"/>
+    <div class="row" style="margin-top:10px;"><label>Snooze Duration</label><span class="val" id="snzVal">9 min</span></div>
+    <input id="snz" type="range" min="1" max="30" value="9"/>
+    <div class="row" style="margin-top:10px;">
+      <button id="btnSun" onclick="toggle('sunriseFade')">Wake-Up Nightlight Fade</button>
+      <span class="val" id="sunVal">30s</span>
+    </div>
+    <input id="sunSec" type="range" min="5" max="300" step="5" value="30"/>
+    <div class="pills" id="tones" style="margin-top:10px;">
+      <button data-t="0" onclick="setTone(0)">Morning Bell</button>
+      <button data-t="1" onclick="setTone(1)">Gentle Chord</button>
+      <button data-t="2" onclick="setTone(2)">Classic Chime</button>
+    </div>
+    <div class="pills" style="margin-top:10px;">
+      <button onclick="testSound()">Test Sound</button>
+      <button id="btnSnz" onclick="snoozeAlarm()">Snooze (9m)</button>
+      <button id="btnStop" class="red" onclick="stopSound()">Stop / Cancel Snooze</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <form onsubmit="saveWifi();return false;">
+      <div class="row"><label>Wi-Fi & Timezone</label></div>
+      <div class="row"><input id="ssid" type="text" placeholder="Wi-Fi SSID" style="width:100%"/></div>
+      <div class="row"><input id="pass" type="password" placeholder="Wi-Fi Password" style="width:100%"/></div>
+      <div class="row"><input id="tz" type="text" placeholder="POSIX TZ (e.g. PST8PDT,M3.2.0,M11.1.0)" style="width:100%"/></div>
+      <div class="row"><button type="submit">Save & Connect</button><span id="wifiMsg" class="ok"></span></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="row"><label>Wireless OTA Update (.bin)</label></div>
+    <form id="otaForm" method="POST" action="/ota" enctype="multipart/form-data">
+      <div class="row">
+        <input type="file" name="update" accept=".bin" style="font-size:13px;max-width:70%"/>
+        <button type="submit">Flash</button>
+      </div>
+    </form>
+    <div id="otaMsg" class="sub" style="margin:4px 0 0;"></div>
+  </div>
+
+<script>
+let S = {};
+async function api(url, opts){ const r = await fetch(url, opts); return r.json(); }
+function render(){
+  let st = `${S.time || '--:--'}  ·  ${S.ip || ''}  ·  ${S.mode || ''}`;
+  if(S.snoozed){
+    const m = Math.floor(S.snoozeRemSec/60), s = String(S.snoozeRemSec%60).padStart(2,'0');
+    st += `  ·  ZZZ Snoozed (${m}:${s})`;
+  }
+  document.getElementById('status').textContent = st;
+  document.getElementById('btnStop').classList.toggle('on', !!S.snoozed);
+  document.getElementById('scr').value = S.screenPct;
+  document.getElementById('scrVal').textContent = S.screenPct==0?'Blackout':(S.screenPct<=20?S.screenPct+'% (Ultra-Dark)':S.screenPct+'%');
+  document.getElementById('nl').value = S.nightlightPct;
+  document.getElementById('nlVal').textContent = S.nightlightPct + '%';
+  if(S.alarmVolume !== undefined){
+    document.getElementById('vol').value = S.alarmVolume;
+    document.getElementById('volVal').textContent = S.alarmVolume + '%';
+  }
+  if(S.snoozeMin !== undefined){
+    document.getElementById('snz').value = S.snoozeMin;
+    document.getElementById('snzVal').textContent = S.snoozeMin + ' min';
+    document.getElementById('btnSnz').textContent = `Snooze (${S.snoozeMin}m)`;
+  }
+  document.getElementById('btnSun').classList.toggle('on', !!S.sunriseFade);
+  if(S.sunriseSec !== undefined){
+    document.getElementById('sunSec').value = S.sunriseSec;
+    document.getElementById('sunSec').disabled = !S.sunriseFade;
+    document.getElementById('sunVal').textContent = S.sunriseFade ? (S.sunriseSec >= 60 ? `${Math.floor(S.sunriseSec/60)}m ${S.sunriseSec%60}s` : `${S.sunriseSec}s`) : 'Off';
+  }
+  document.querySelectorAll('#tones button').forEach(b=>b.classList.toggle('on', Number(b.dataset.t)===S.alarmTone));
+  document.querySelectorAll('#faces button').forEach(b=>b.classList.toggle('on', Number(b.dataset.f)===S.faceIndex));
+  document.getElementById('btnRed').classList.toggle('on', !!S.redMode);
+  document.getElementById('btn24').classList.toggle('on', !!S.use24h);
+  document.getElementById('btnUnit').textContent = S.useCelsius ? '°C' : '°F';
+  document.getElementById('btnRot').textContent = 'Rot: ' + S.rotation;
+  document.getElementById('wxLoc').textContent = S.wxCity || 'Auto (IP)';
+  if(!document.getElementById('ssid').value) document.getElementById('ssid').value = S.wifiSsid || '';
+  if(!document.getElementById('tz').value) document.getElementById('tz').value = S.tzString || '';
+  const box = document.getElementById('alarms');
+  if(S.alarms && (!box.dataset.built || document.activeElement.closest('#alarms') === null)){
+    box.dataset.built = '1';
+    const active = S.alarms.filter(a => a.active);
+    let html = active.map((a, idx) => {
+      const hh = String(a.hour).padStart(2,'0'), mm = String(a.minute).padStart(2,'0');
+      return `<div class="alm" data-idx="${idx}">
+        <input type="checkbox" class="ae" ${a.enabled?'checked':''} onchange="saveAlarms()"/>
+        <input type="text" class="al" value="${a.label}" placeholder="Label" style="width:100%"/>
+        <input type="time" class="at" value="${hh}:${mm}"/>
+        <button type="button" class="del" title="Remove" onclick="delAlarm(${idx})">✕</button>
+      </div>`;
+    }).join('');
+    if(active.length < 4){
+      html += `<div class="alm" data-new="1">
+        <span style="color:var(--mut);font-size:16px;padding:0 3px;">+</span>
+        <input type="text" id="newAl" placeholder="New alarm label..." style="width:100%"/>
+        <input type="time" id="newAt" value=""/>
+        <button type="submit" style="padding:6px 10px;">Add</button>
+      </div>`;
+    }
+    box.innerHTML = html;
+  }
+}
+async function push(params){
+  const q = new URLSearchParams(params).toString();
+  S = await api('/api/set?' + q);
+  render();
+}
+function setScr(v){ push({screenPct:v}); }
+function setNl(v){ push({nightlightPct:v}); }
+function setVol(v){ push({alarmVolume:v}); }
+function setTone(t){ push({alarmTone:t}); }
+async function testSound(){ await api('/api/audio?cmd=test'); }
+async function snoozeAlarm(){ await api('/api/audio?cmd=snooze'); load(); }
+async function stopSound(){ await api('/api/audio?cmd=stop'); load(); }
+function setFace(f){ push({faceIndex:f}); }
+function toggle(k){ push({[k]: S[k]?0:1}); }
+function cycleRot(){ push({rotation: (S.rotation+1)&3}); }
+document.getElementById('scr').addEventListener('input', e=>setScr(e.target.value));
+document.getElementById('nl').addEventListener('input', e=>setNl(e.target.value));
+document.getElementById('vol').addEventListener('change', e=>setVol(e.target.value));
+document.getElementById('snz').addEventListener('input', e=>{ document.getElementById('snzVal').textContent = e.target.value + ' min'; });
+document.getElementById('snz').addEventListener('change', e=>push({snoozeMin:e.target.value}));
+document.getElementById('sunSec').addEventListener('input', e=>{ const v=Number(e.target.value); document.getElementById('sunVal').textContent = v>=60?`${Math.floor(v/60)}m ${v%60}s`:`${v}s`; });
+document.getElementById('sunSec').addEventListener('change', e=>push({sunriseSec:e.target.value}));
+async function saveAlarms(removeIdx = -1){
+  const list = [];
+  document.querySelectorAll('#alarms .alm[data-idx]').forEach((row, i)=>{
+    if(i === removeIdx) return;
+    const en = row.querySelector('.ae').checked ? 1 : 0;
+    const lbl = row.querySelector('.al').value.trim() || 'Alarm';
+    const [h,m] = (row.querySelector('.at').value || '07:00').split(':');
+    list.push({active:1, en, h:Number(h), m:Number(m), lbl});
+  });
+  const newAt = document.getElementById('newAt');
+  const newAl = document.getElementById('newAl');
+  if(removeIdx < 0 && newAt && newAt.value && list.length < 4){
+    const [h,m] = newAt.value.split(':');
+    list.push({active:1, en:1, h:Number(h), m:Number(m), lbl:(newAl.value.trim() || 'Alarm')});
+  }
+  const p = {};
+  for(let i=0;i<4;i++){
+    const a = list[i];
+    if(a){
+      p['aa'+i]=1; p['ae'+i]=a.en; p['ah'+i]=a.h; p['am'+i]=a.m; p['al'+i]=a.lbl;
+    } else {
+      p['aa'+i]=0; p['ae'+i]=0; p['ah'+i]=7; p['am'+i]=0; p['al'+i]='';
+    }
+  }
+  document.getElementById('alarms').dataset.built = '';
+  S = await api('/api/alarms?' + new URLSearchParams(p).toString());
+  render();
+}
+function delAlarm(idx){ saveAlarms(idx); }
+async function saveWifi(){
+  const q = new URLSearchParams({
+    ssid: document.getElementById('ssid').value,
+    pass: document.getElementById('pass').value,
+    tz: document.getElementById('tz').value
+  });
+  await api('/api/wifi?' + q.toString());
+  document.getElementById('wifiMsg').textContent = 'Saved! Connecting...';
+}
+async function setLocation(){
+  const q = document.getElementById('wxQuery').value.trim();
+  if(!q) return;
+  document.getElementById('wxMsg').textContent = 'Looking up ' + q + '...';
+  const r = await api('/api/location?q=' + encodeURIComponent(q));
+  if(r.ok){
+    document.getElementById('wxMsg').textContent = 'Set to ' + r.city + '!';
+    load();
+  } else {
+    document.getElementById('wxMsg').textContent = 'Location not found';
+  }
+}
+document.getElementById('otaForm').addEventListener('submit', async e=>{
+  e.preventDefault();
+  document.getElementById('otaMsg').textContent = 'Uploading firmware...';
+  const fd = new FormData(e.target);
+  const r = await fetch('/ota', {method:'POST', body:fd});
+  document.getElementById('otaMsg').textContent = await r.text();
+});
+async function load(){ S = await api('/api/state'); render(); }
+load(); setInterval(load, 5000);
+</script>
+</body></html>)HTML";
+
+static String escapeJson(const char *s) {
+    String out;
+    while (*s) {
+        if (*s == '"' || *s == '\\') out += '\\';
+        out += *s++;
+    }
+    return out;
+}
+
+void LoftieNetWeb::begin(LoftieSettings *cfg, SettingsManager *store, WeatherService *weather,
+                         LoftieAudio *audio, ChangeCallback onSettingsChanged,
+                         std::function<void()> onSnoozeAlarm,
+                         std::function<void()> onDismissAlarm,
+                         std::function<bool(uint16_t &remSec)> getSnoozeStatus) {
+    _cfg = cfg;
+    _store = store;
+    _weather = weather;
+    _audio = audio;
+    _onChange = onSettingsChanged;
+    _onSnooze = onSnoozeAlarm;
+    _onDismiss = onDismissAlarm;
+    _getSnooze = getSnoozeStatus;
+
+    WiFi.setHostname("lofted");
+    if (_cfg->wifiSsid[0] != '\0') {
+        connectWifi(_cfg->wifiSsid, _cfg->wifiPass);
+    } else {
+        startApFallback();
+    }
+
+    setupRoutes();
+    g_server.begin();
+    Serial.println("[WEB] HTTP server started on port 80");
+}
+
+void LoftieNetWeb::connectWifi(const char *ssid, const char *pass) {
+    _apMode = false;
+    _connecting = true;
+    _connectStart = millis();
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, pass);
+    Serial.printf("[WIFI] Connecting to '%s'...\n", ssid);
+}
+
+void LoftieNetWeb::startApFallback() {
+    _connecting = false;
+    _apMode = true;
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP("Lofted-Clock");
+    Serial.printf("[WIFI] AP Mode active: SSID='Lofted-Clock' IP=%s\n",
+                  WiFi.softAPIP().toString().c_str());
+    startMdnsAndOta();
+}
+
+void LoftieNetWeb::startMdnsAndOta() {
+    if (_otaReady) return;
+    if (MDNS.begin("lofted")) {
+        MDNS.addService("http", "tcp", 80);
+        Serial.println("[MDNS] http://lofted.local ready");
+    }
+    ArduinoOTA.setHostname("lofted");
+    ArduinoOTA.begin();
+    _otaReady = true;
+    Serial.println("[OTA] ArduinoOTA ready (lofted.local)");
+}
+
+bool LoftieNetWeb::isWifiConnected() const {
+    return !_apMode && WiFi.status() == WL_CONNECTED;
+}
+
+void LoftieNetWeb::getIpString(char *out, size_t n) const {
+    if (_apMode) {
+        strlcpy(out, WiFi.softAPIP().toString().c_str(), n);
+    } else if (WiFi.status() == WL_CONNECTED) {
+        strlcpy(out, WiFi.localIP().toString().c_str(), n);
+    } else {
+        strlcpy(out, "connecting...", n);
+    }
+}
+
+void LoftieNetWeb::loop() {
+    if (_connecting) {
+        if (WiFi.status() == WL_CONNECTED) {
+            _connecting = false;
+            Serial.printf("[WIFI] Connected! IP=%s\n", WiFi.localIP().toString().c_str());
+            configTzTime(_cfg->tzString, "pool.ntp.org", "time.nist.gov");
+            startMdnsAndOta();
+            if (_onChange) _onChange("Wi-Fi Connected");
+        } else if (millis() - _connectStart > 15000) {
+            Serial.println("[WIFI] Connect timed out -> starting AP fallback");
+            startApFallback();
+        }
+    }
+
+    if (_otaReady) {
+        ArduinoOTA.handle();
+    }
+    g_server.handleClient();
+}
+
+void LoftieNetWeb::setupRoutes() {
+    auto buildStateJson = [this]() -> String {
+        struct tm t{};
+        char tbuf[16] = "--:--";
+        if (getLocalTime(&t, 0)) {
+            snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
+        }
+        char ipBuf[24];
+        getIpString(ipBuf, sizeof(ipBuf));
+
+        String j = "{";
+        j += "\"time\":\"" + String(tbuf) + "\",";
+        j += "\"ip\":\"" + String(ipBuf) + "\",";
+        j += "\"mode\":\"" + String(_apMode ? "AP: Lofted-Clock" : (isWifiConnected() ? "Wi-Fi" : "Offline")) + "\",";
+        j += "\"faceIndex\":" + String(_cfg->faceIndex) + ",";
+        j += "\"screenPct\":" + String(_cfg->screenPct) + ",";
+        j += "\"nightlightPct\":" + String(_cfg->nightlightPct) + ",";
+        j += "\"alarmVolume\":" + String(_cfg->alarmVolume) + ",";
+        j += "\"alarmTone\":" + String(_cfg->alarmTone) + ",";
+        j += "\"snoozeMin\":" + String(_cfg->snoozeMin) + ",";
+        j += "\"sunriseFade\":" + String(_cfg->sunriseFade ? "true" : "false") + ",";
+        j += "\"sunriseSec\":" + String(_cfg->sunriseSec) + ",";
+        j += "\"redMode\":" + String(_cfg->redMode ? "true" : "false") + ",";
+        j += "\"use24h\":" + String(_cfg->use24h ? "true" : "false") + ",";
+        j += "\"useCelsius\":" + String(_cfg->useCelsius ? "true" : "false") + ",";
+        j += "\"rotation\":" + String(_cfg->rotation) + ",";
+        j += "\"autoDim\":" + String(_cfg->autoDim ? "true" : "false") + ",";
+        uint16_t snzRem = 0;
+        bool snzOn = (_getSnooze && _getSnooze(snzRem));
+        j += "\"snoozed\":" + String(snzOn ? "true" : "false") + ",";
+        j += "\"snoozeRemSec\":" + String(snzRem) + ",";
+        j += "\"wifiSsid\":\"" + escapeJson(_cfg->wifiSsid) + "\",";
+        j += "\"tzString\":\"" + escapeJson(_cfg->tzString) + "\",";
+        const char *cityDisp = (_weather && _weather->data().city[0]) ? _weather->data().city : _cfg->wxCity;
+        j += "\"wxCity\":\"" + escapeJson(cityDisp) + "\",";
+        j += "\"alarms\":[";
+        for (uint8_t i = 0; i < MAX_ALARMS; ++i) {
+            if (i) j += ",";
+            j += "{\"active\":" + String((_cfg->alarms[i].daysMask & 0x80) ? "true" : "false") +
+                 ",\"enabled\":" + String(_cfg->alarms[i].enabled ? "true" : "false") +
+                 ",\"hour\":" + String(_cfg->alarms[i].hour) +
+                 ",\"minute\":" + String(_cfg->alarms[i].minute) +
+                 ",\"label\":\"" + escapeJson(_cfg->alarms[i].label) + "\"}";
+        }
+        j += "]}";
+        return j;
+    };
+
+    g_server.on("/", HTTP_GET, []() {
+        g_server.send_P(200, "text/html", kIndexHtml);
+    });
+
+    g_server.on("/api/state", HTTP_GET, [buildStateJson]() {
+        g_server.send(200, "application/json", buildStateJson());
+    });
+
+    g_server.on("/api/set", HTTP_GET, [this, buildStateJson]() {
+        const char *toast = nullptr;
+        if (g_server.hasArg("screenPct")) {
+            int v = constrain(g_server.arg("screenPct").toInt(), 0, 100);
+            _cfg->screenPct = static_cast<uint8_t>(v);
+            toast = "Screen Updated";
+        }
+        if (g_server.hasArg("nightlightPct")) {
+            int v = constrain(g_server.arg("nightlightPct").toInt(), 0, 100);
+            _cfg->nightlightPct = static_cast<uint8_t>(v);
+            toast = "Nightlight Updated";
+        }
+        if (g_server.hasArg("alarmVolume")) {
+            int v = constrain(g_server.arg("alarmVolume").toInt(), 0, 100);
+            _cfg->alarmVolume = static_cast<uint8_t>(v);
+            if (_audio) _audio->setVolumePercent(_cfg->alarmVolume);
+            toast = "Volume Updated";
+        }
+        if (g_server.hasArg("alarmTone")) {
+            int v = constrain(g_server.arg("alarmTone").toInt(), 0, TONE_COUNT - 1);
+            _cfg->alarmTone = static_cast<uint8_t>(v);
+            toast = LoftieAudio::toneName(_cfg->alarmTone);
+        }
+        if (g_server.hasArg("snoozeMin")) {
+            _cfg->snoozeMin = static_cast<uint8_t>(constrain(g_server.arg("snoozeMin").toInt(), 1, 30));
+            toast = "Snooze Time Updated";
+        }
+        if (g_server.hasArg("sunriseFade")) {
+            _cfg->sunriseFade = g_server.arg("sunriseFade").toInt() != 0;
+            toast = _cfg->sunriseFade ? "Wake-Up Fade ON" : "Wake-Up Fade OFF";
+        }
+        if (g_server.hasArg("sunriseSec")) {
+            _cfg->sunriseSec = static_cast<uint16_t>(constrain(g_server.arg("sunriseSec").toInt(), 5, 300));
+            toast = "Fade Duration Updated";
+        }
+        if (g_server.hasArg("faceIndex")) {
+            int v = constrain(g_server.arg("faceIndex").toInt(), 0, FACE_COUNT - 1);
+            _cfg->faceIndex = static_cast<uint8_t>(v);
+            toast = "Clock Face Changed";
+        }
+        if (g_server.hasArg("redMode")) {
+            _cfg->redMode = g_server.arg("redMode").toInt() != 0;
+            toast = _cfg->redMode ? "Red Mode ON" : "Red Mode OFF";
+        }
+        if (g_server.hasArg("use24h")) {
+            _cfg->use24h = g_server.arg("use24h").toInt() != 0;
+        }
+        if (g_server.hasArg("useCelsius")) {
+            _cfg->useCelsius = g_server.arg("useCelsius").toInt() != 0;
+            toast = _cfg->useCelsius ? "Units: Celsius" : "Units: Fahrenheit";
+        }
+        if (g_server.hasArg("rotation")) {
+            _cfg->rotation = static_cast<uint8_t>(g_server.arg("rotation").toInt() & 3);
+            toast = "Rotation Changed";
+        }
+        _store->save(*_cfg);
+        if (_onChange) _onChange(toast);
+        g_server.send(200, "application/json", buildStateJson());
+    });
+
+    g_server.on("/api/alarms", HTTP_GET, [this, buildStateJson]() {
+        for (uint8_t i = 0; i < MAX_ALARMS; ++i) {
+            String si = String(i);
+            bool active = g_server.hasArg("aa" + si) ? (g_server.arg("aa" + si).toInt() != 0) : false;
+            _cfg->alarms[i].daysMask = active ? 0xFF : 0x7F;
+            if (g_server.hasArg("ae" + si)) _cfg->alarms[i].enabled = active && (g_server.arg("ae" + si).toInt() != 0);
+            if (g_server.hasArg("ah" + si)) _cfg->alarms[i].hour    = constrain(g_server.arg("ah" + si).toInt(), 0, 23);
+            if (g_server.hasArg("am" + si)) _cfg->alarms[i].minute  = constrain(g_server.arg("am" + si).toInt(), 0, 59);
+            if (g_server.hasArg("al" + si)) strlcpy(_cfg->alarms[i].label, g_server.arg("al" + si).c_str(), sizeof(_cfg->alarms[i].label));
+        }
+        _store->saveAlarms(*_cfg);
+        if (_onChange) _onChange("Alarms Updated");
+        g_server.send(200, "application/json", buildStateJson());
+    });
+
+    g_server.on("/api/audio", HTTP_GET, [this]() {
+        String cmd = g_server.hasArg("cmd") ? g_server.arg("cmd") : "";
+        if (cmd == "test" && _audio) {
+            _audio->setVolumePercent(_cfg->alarmVolume);
+            _audio->playTestChime(_cfg->alarmTone);
+            if (_onChange) _onChange("Playing Test Chime");
+        } else if (cmd == "snooze") {
+            if (_onSnooze) _onSnooze();
+        } else if (cmd == "stop") {
+            if (_audio) _audio->stop();
+            if (_onDismiss) _onDismiss();
+        }
+        g_server.send(200, "application/json", "{\"ok\":true}");
+    });
+
+    g_server.on("/api/location", HTTP_GET, [this]() {
+        String q = g_server.hasArg("q") ? g_server.arg("q") : "";
+        q.trim();
+        float lat = 0, lon = 0;
+        char city[32] = "";
+        bool ok = (_weather && q.length() > 0 &&
+                   _weather->geocodeAndSetLocation(q.c_str(), lat, lon, city, sizeof(city)));
+        if (ok) {
+            _cfg->wxCustomLoc = true;
+            _cfg->wxLat = lat;
+            _cfg->wxLon = lon;
+            strlcpy(_cfg->wxCity, city, sizeof(_cfg->wxCity));
+            _store->save(*_cfg);
+            if (_onChange) _onChange("Location Updated");
+            g_server.send(200, "application/json",
+                          "{\"ok\":true,\"city\":\"" + escapeJson(city) + "\"}");
+        } else {
+            g_server.send(200, "application/json", "{\"ok\":false}");
+        }
+    });
+
+    g_server.on("/api/wifi", HTTP_GET, [this]() {
+        if (g_server.hasArg("ssid")) {
+            strlcpy(_cfg->wifiSsid, g_server.arg("ssid").c_str(), sizeof(_cfg->wifiSsid));
+        }
+        if (g_server.hasArg("pass")) {
+            strlcpy(_cfg->wifiPass, g_server.arg("pass").c_str(), sizeof(_cfg->wifiPass));
+        }
+        if (g_server.hasArg("tz") && g_server.arg("tz").length() > 0) {
+            strlcpy(_cfg->tzString, g_server.arg("tz").c_str(), sizeof(_cfg->tzString));
+        }
+        _store->saveWifi(_cfg->wifiSsid, _cfg->wifiPass);
+        _store->save(*_cfg);
+        g_server.send(200, "application/json", "{\"ok\":true}");
+        if (_cfg->wifiSsid[0] != '\0') {
+            delay(200);
+            connectWifi(_cfg->wifiSsid, _cfg->wifiPass);
+        }
+    });
+
+    // Browser OTA upload
+    g_server.on("/ota", HTTP_POST,
+        []() {
+            bool ok = !Update.hasError();
+            g_server.send(200, "text/plain", ok ? "Update OK! Rebooting..." : "Update FAILED!");
+            if (ok) { delay(400); ESP.restart(); }
+        },
+        []() {
+            HTTPUpload &up = g_server.upload();
+            if (up.status == UPLOAD_FILE_START) {
+                Serial.printf("[OTA] Receiving: %s\n", up.filename.c_str());
+                Update.begin(UPDATE_SIZE_UNKNOWN);
+            } else if (up.status == UPLOAD_FILE_WRITE) {
+                Update.write(up.buf, up.currentSize);
+            } else if (up.status == UPLOAD_FILE_END) {
+                if (Update.end(true)) {
+                    Serial.printf("[OTA] Success: %u bytes\n", up.totalSize);
+                } else {
+                    Update.printError(Serial);
+                }
+            }
+        }
+    );
+}

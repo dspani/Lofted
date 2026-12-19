@@ -1,0 +1,50 @@
+#pragma once
+#include "display.h"
+#include "settings.h"
+#include "weather.h"
+#include <time.h>
+
+struct ClockRenderState {
+    struct tm now{};
+    bool      timeValid     = false;
+    bool      wifiConnected = false;
+    bool      apMode        = false;
+    char      ipStr[20]     = "";
+    bool      alarmActive   = false;
+    char      alarmLabel[24]= "";
+    bool      alarmSnoozed  = false;
+    uint16_t  snoozeRemSec  = 0;
+    uint8_t   snoozeWakeH   = 0;
+    uint8_t   snoozeWakeM   = 0;
+    bool      hasNextAlarm  = false;
+    uint8_t   nextAlarmH    = 0;
+    uint8_t   nextAlarmM    = 0;
+    float     nightlightPct = 0.0f;
+    const WeatherData *weather = nullptr;
+    const char *toastText   = nullptr;
+};
+
+class ClockFaceRenderer {
+public:
+    static const char *faceName(uint8_t idx);
+
+    void render(LoftieDisplay &disp,
+                LGFX_Sprite &canvas,
+                const LoftieSettings &cfg,
+                const ClockRenderState &st);
+
+private:
+    void drawMinimalModern(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawEditorialSerif(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawRetroNixie(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawUltraDarkNight(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawOrbitalHorizon(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawLiveWeather(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawAnalogChrono(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawWeatherIcon(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, int cx, int cy, int wmo, bool isDay);
+    void drawToast(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const char *text);
+    void drawAlarmBanner(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawSnoozeBadge(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+
+    static void formatTime(const struct tm &t, bool use24h, char *hhmm, size_t n, char *ampm, size_t an);
+};

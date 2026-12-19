@@ -1,0 +1,9 @@
+.pio/
+.vscode/
+backups/*.bin
+backups/*.log
+logs/
+serial.log
+*.pyc
+__pycache__/
+.DS_Store
