@@ -415,15 +415,15 @@ void loop() {
                 g_store.save(g_cfg);
                 showToast(ClockFaceRenderer::faceName(g_cfg.faceIndex));
             } else if (newlyPressed & 0x02) {
-                int v = static_cast<int>(g_cfg.nightlightPct) + 15;
-                g_cfg.nightlightPct = (v > 100) ? 0 : static_cast<uint8_t>(v);
+                int v = (g_cfg.nightlightPct >= 100) ? 0 : ((static_cast<int>(g_cfg.nightlightPct) / 20) + 1) * 20;
+                g_cfg.nightlightPct = (v > 100) ? 100 : static_cast<uint8_t>(v);
                 g_store.save(g_cfg);
                 char b[28];
                 snprintf(b, sizeof(b), "Nightlight %u%%", g_cfg.nightlightPct);
                 applyHardwareFromSettings(b);
             } else if (newlyPressed & 0x04) {
-                int v = static_cast<int>(g_cfg.screenPct) - 15;
-                g_cfg.screenPct = (v < 0) ? 100 : static_cast<uint8_t>(v);
+                int v = (g_cfg.screenPct == 0) ? 100 : ((static_cast<int>(g_cfg.screenPct) - 1) / 20) * 20;
+                g_cfg.screenPct = static_cast<uint8_t>(v);
                 g_store.save(g_cfg);
                 char b[28];
                 snprintf(b, sizeof(b), "Screen %u%%", g_cfg.screenPct);
