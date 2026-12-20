@@ -871,7 +871,7 @@ void ClockFaceRenderer::drawAlarmBanner(LoftieDisplay &d, LGFX_Sprite &c,
     c.setTextDatum(MC_DATUM);
     c.setFont(&fonts::Font2);
     c.setTextColor(fg);
-    char buf[48];
+    char buf[64];
     snprintf(buf, sizeof(buf), "ALARM: %s  (Snooze / Dismiss)", st.alarmLabel);
     c.drawString(buf, w / 2, 27);
 }

@@ -7,7 +7,24 @@
 #include <ArduinoOTA.h>
 #include <time.h>
 
+#ifndef LOFTED_OTA_PASSWORD
+#define LOFTED_OTA_PASSWORD ""
+#endif
+#ifndef LOFTED_AP_PASSWORD
+#define LOFTED_AP_PASSWORD ""
+#endif
+
 static WebServer g_server(80);
+
+// Returns true if the request may proceed. When LOFTED_OTA_PASSWORD is set, sensitive
+// endpoints (firmware upload, Wi-Fi credentials) require HTTP Basic auth (user "lofted").
+static bool requireAdminAuth() {
+    static const char *kPass = LOFTED_OTA_PASSWORD;
+    if (kPass[0] == '\0') return true;
+    if (g_server.authenticate("lofted", kPass)) return true;
+    g_server.requestAuthentication(BASIC_AUTH, "Lofted");
+    return false;
+}
 
 static const char kFaviconSvg[] PROGMEM =
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'>"
@@ -295,8 +312,8 @@ async function saveWifi(){
     pass: document.getElementById('pass').value,
     tz: document.getElementById('tz').value
   });
-  await api('/api/wifi?' + q.toString());
-  document.getElementById('wifiMsg').textContent = 'Saved! Connecting...';
+  const r = await fetch('/api/wifi', {method:'POST', body:q});
+  document.getElementById('wifiMsg').textContent = r.ok ? 'Saved! Connecting...' : 'Not authorized';
 }
 async function setLocation(){
   const q = document.getElementById('wxQuery').value.trim();
@@ -370,7 +387,12 @@ void LoftieNetWeb::startApFallback() {
     _connecting = false;
     _apMode = true;
     WiFi.mode(WIFI_AP);
-    WiFi.softAP("Lofted-Clock");
+    static const char *kApPass = LOFTED_AP_PASSWORD;
+    if (strlen(kApPass) >= 8) {
+        WiFi.softAP("Lofted-Clock", kApPass);
+    } else {
+        WiFi.softAP("Lofted-Clock");
+    }
     Serial.printf("[WIFI] AP Mode active: SSID='Lofted-Clock' IP=%s\n",
                   WiFi.softAPIP().toString().c_str());
     startMdnsAndOta();
@@ -383,6 +405,9 @@ void LoftieNetWeb::startMdnsAndOta() {
         Serial.println("[MDNS] http://lofted.local ready");
     }
     ArduinoOTA.setHostname("lofted");
+    if (LOFTED_OTA_PASSWORD[0] != '\0') {
+        ArduinoOTA.setPassword(LOFTED_OTA_PASSWORD);
+    }
     ArduinoOTA.onStart([this]() {
         Serial.println("[OTA] ArduinoOTA upload starting...");
         if (_onOtaStart) _onOtaStart();
@@ -605,7 +630,8 @@ void LoftieNetWeb::setupRoutes() {
         }
     });
 
-    g_server.on("/api/wifi", HTTP_GET, [this]() {
+    g_server.on("/api/wifi", HTTP_POST, [this]() {
+        if (!requireAdminAuth()) return;
         if (g_server.hasArg("ssid")) {
             strlcpy(_cfg->wifiSsid, g_server.arg("ssid").c_str(), sizeof(_cfg->wifiSsid));
         }
@@ -625,22 +651,38 @@ void LoftieNetWeb::setupRoutes() {
     });
 
     // Browser OTA upload
+    static bool s_otaSucceeded = false;
     g_server.on("/ota", HTTP_POST,
         []() {
-            bool ok = !Update.hasError();
-            g_server.send(200, "text/plain", ok ? "Update OK! Rebooting..." : "Update FAILED!");
+            if (!requireAdminAuth()) return;
+            bool ok = s_otaSucceeded && !Update.hasError();
+            s_otaSucceeded = false;
+            g_server.send(ok ? 200 : 400, "text/plain", ok ? "Update OK! Rebooting..." : "Update FAILED!");
             if (ok) { delay(400); ESP.restart(); }
         },
         [this]() {
+            static bool authorized = false;
             HTTPUpload &up = g_server.upload();
             if (up.status == UPLOAD_FILE_START) {
+                s_otaSucceeded = false;
+                authorized = (LOFTED_OTA_PASSWORD[0] == '\0') ||
+                             g_server.authenticate("lofted", LOFTED_OTA_PASSWORD);
+                if (!authorized) {
+                    Serial.println("[OTA] Rejected unauthenticated upload");
+                    return;
+                }
                 Serial.printf("[OTA] Receiving: %s\n", up.filename.c_str());
                 if (_onOtaStart) _onOtaStart();
                 Update.begin(UPDATE_SIZE_UNKNOWN);
+            } else if (!authorized) {
+                return;
             } else if (up.status == UPLOAD_FILE_WRITE) {
                 Update.write(up.buf, up.currentSize);
+            } else if (up.status == UPLOAD_FILE_ABORTED) {
+                Update.abort();
             } else if (up.status == UPLOAD_FILE_END) {
                 if (Update.end(true)) {
+                    s_otaSucceeded = true;
                     Serial.printf("[OTA] Success: %u bytes\n", up.totalSize);
                 } else {
                     Update.printError(Serial);

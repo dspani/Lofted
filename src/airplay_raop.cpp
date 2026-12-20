@@ -1,6 +1,10 @@
 #include "airplay_raop.h"
 #include "alac_decoder.h"
+#if __has_include("airport_key.h")
 #include "airport_key.h"
+#else
+#error "include/airport_key.h is missing. Run ./scripts/fetch_airport_key.sh once before building (see README)."
+#endif
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -409,7 +413,8 @@ static void walkDmap(const uint8_t *p, size_t rem,
                      char *title, size_t titleCap,
                      char *artist, size_t artistCap,
                      char *album, size_t albumCap,
-                     bool &gotAny) {
+                     bool &gotAny, int depth = 0) {
+    if (depth > 6) return;
     size_t off = 0;
     while (off + 8 <= rem) {
         const char *tag = reinterpret_cast<const char *>(p + off);
@@ -418,7 +423,7 @@ static void walkDmap(const uint8_t *p, size_t rem,
         if (alen > rem - off) break;
 
         if (memcmp(tag, "mlit", 4) == 0 || memcmp(tag, "mlcl", 4) == 0 || memcmp(tag, "mdcl", 4) == 0) {
-            walkDmap(p + off, alen, title, titleCap, artist, artistCap, album, albumCap, gotAny);
+            walkDmap(p + off, alen, title, titleCap, artist, artistCap, album, albumCap, gotAny, depth + 1);
         } else if (memcmp(tag, "minm", 4) == 0) {
             size_t n = (alen < titleCap - 1) ? alen : (titleCap - 1);
             memcpy(title, p + off, n);
@@ -740,7 +745,7 @@ void AirPlayReceiver::rtspTaskLoop() {
         heap_caps_malloc(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
     );
     uint8_t *bodyBuf = static_cast<uint8_t *>(
-        heap_caps_malloc(ART_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+        heap_caps_malloc(ART_MAX_BYTES + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
     );
     if (!hdrBuf || !bodyBuf) {
         Serial.println("[AIRPLAY] RTSP buffer alloc failed");
@@ -761,6 +766,11 @@ void AirPlayReceiver::rtspTaskLoop() {
         Serial.println("[AIRPLAY] RTSP client connected");
         int keepAlive = 1;
         setsockopt(cli, SOL_SOCKET, SO_KEEPALIVE, &keepAlive, sizeof(keepAlive));
+        // Close idle/half-open connections after 60s (AirPlay sends OPTIONS keepalives every few seconds)
+        struct timeval cliTv{};
+        cliTv.tv_sec  = 60;
+        cliTv.tv_usec = 0;
+        setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &cliTv, sizeof(cliTv));
 
         for (;;) {
             size_t hdrLen = 0;
@@ -786,10 +796,11 @@ void AirPlayReceiver::rtspTaskLoop() {
                           method, cseq, static_cast<unsigned>(contentLen), contentType);
 
             bool bodyOk = true;
+            bodyBuf[0] = '\0';
             if (contentLen > 0) {
                 if (contentLen <= ART_MAX_BYTES) {
                     bodyOk = readExact(cli, bodyBuf, contentLen);
-                    if (contentLen < ART_MAX_BYTES) bodyBuf[contentLen] = '\0';
+                    bodyBuf[contentLen] = '\0';
                 } else {
                     // Drain oversized payload safely
                     size_t rem = contentLen;
@@ -800,6 +811,7 @@ void AirPlayReceiver::rtspTaskLoop() {
                         rem -= chunk;
                     }
                     contentLen = 0;
+                    bodyBuf[0] = '\0';
                 }
             }
             if (!bodyOk) break;
@@ -827,15 +839,16 @@ void AirPlayReceiver::rtspTaskLoop() {
                     size_t signLen = (pos < 32) ? 32 : pos;
 
                     mbedtls_rsa_context *rsa = mbedtls_pk_rsa(s_pkCtx);
+                    size_t rsaLen = mbedtls_rsa_get_len(rsa);
                     mbedtls_rsa_set_padding(rsa, MBEDTLS_RSA_PKCS_V15, MBEDTLS_MD_NONE);
                     uint8_t sig[256];
-                    int ret = mbedtls_rsa_rsassa_pkcs1_v15_sign(
-                        rsa, espRng, nullptr, MBEDTLS_RSA_PRIVATE,
-                        MBEDTLS_MD_NONE, static_cast<unsigned int>(signLen), chalRaw, sig
-                    );
+                    int ret = (rsaLen <= sizeof(sig))
+                        ? mbedtls_rsa_rsassa_pkcs1_v15_sign(
+                              rsa, espRng, nullptr, MBEDTLS_RSA_PRIVATE,
+                              MBEDTLS_MD_NONE, static_cast<unsigned int>(signLen), chalRaw, sig)
+                        : -1;
                     if (ret == 0) {
                         char b64Sig[380];
-                        size_t rsaLen = mbedtls_rsa_get_len(rsa);
                         b64EncodeNoPad(sig, rsaLen, b64Sig, sizeof(b64Sig));
                         snprintf(appleRespLine, sizeof(appleRespLine), "Apple-Response: %s\r\n", b64Sig);
                         Serial.printf("[AIRPLAY] OPTIONS signed Apple-Challenge (rsaLen=%u)\n",
@@ -1055,6 +1068,9 @@ void AirPlayReceiver::rtspTaskLoop() {
             }
 
             if (respLen > 0) {
+                if (respLen >= static_cast<int>(sizeof(resp))) {
+                    respLen = static_cast<int>(sizeof(resp)) - 1;
+                }
                 send(cli, resp, respLen, 0);
             }
         }

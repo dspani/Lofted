@@ -243,6 +243,7 @@ size_t AlacDecoder::decodeFrame(const uint8_t *inBuf, size_t inLen, int16_t *out
             }
             (void)predType;
             int readSize = _cfg.sampleSize - static_cast<int>(wastedBytes * 8);
+            if (readSize < 1 || readSize > 32) return 0;
             entropyDecode(_predA, static_cast<int>(numSamples), readSize,
                           _cfg.riceInitialHistory, _cfg.riceKModifier,
                           (riceMod * _cfg.riceHistoryMult) / 4);
@@ -267,6 +268,7 @@ size_t AlacDecoder::decodeFrame(const uint8_t *inBuf, size_t inLen, int16_t *out
     if (!isNotCompressed) {
         uint32_t interlacingShift      = readBits(8);
         uint32_t interlacingLeftweight = readBits(8);
+        if (interlacingShift > 31) return 0;
 
         // Channel A predictor header
         uint32_t predTypeA = readBits(4);
@@ -298,6 +300,7 @@ size_t AlacDecoder::decodeFrame(const uint8_t *inBuf, size_t inLen, int16_t *out
         }
 
         int readSize = _cfg.sampleSize - static_cast<int>(wastedBytes * 8) + 1;
+        if (readSize < 1) return 0;
         if (readSize > 16) readSize = 17;
 
         entropyDecode(_predA, static_cast<int>(numSamples), readSize,
