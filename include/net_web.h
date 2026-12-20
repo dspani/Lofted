@@ -25,6 +25,9 @@ public:
     // Trigger Wi-Fi reconnect with new credentials
     void connectWifi(const char *ssid, const char *pass);
 
+    // Optional hook called right before an OTA firmware upload starts (ArduinoOTA or Web UI)
+    void setOtaStartCallback(std::function<void()> cb) { _onOtaStart = cb; }
+
 private:
     LoftieSettings  *_cfg     = nullptr;
     SettingsManager *_store   = nullptr;
@@ -34,6 +37,7 @@ private:
     std::function<void()> _onSnooze;
     std::function<void()> _onDismiss;
     std::function<bool(uint16_t &)> _getSnooze;
+    std::function<void()> _onOtaStart;
     bool             _apMode = false;
     bool             _otaReady = false;
     uint32_t         _connectStart = 0;

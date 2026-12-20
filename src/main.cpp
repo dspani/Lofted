@@ -13,6 +13,7 @@
 #include "net_web.h"
 #include "weather.h"
 #include "audio_engine.h"
+#include "airplay_raop.h"
 
 static SettingsManager   g_store;
 static LoftieSettings    g_cfg;
@@ -25,6 +26,7 @@ static ClockFaceRenderer g_faces;
 static LoftieNetWeb      g_net;
 static WeatherService    g_weather;
 static LoftieAudio       g_audio;
+static AirPlayReceiver   g_airplay;
 
 static bool     g_rtcPresent   = false;
 static bool     g_rtcSyncedNtp = false;
@@ -41,6 +43,10 @@ static uint8_t  g_snoozeWakeM  = 0;
 static char     g_toastBuf[48] = "";
 static uint32_t g_toastUntil   = 0;
 static bool     g_dirty        = true;
+static bool     g_apWasConn    = false;
+static bool     g_speakerView  = false;
+static uint32_t g_lastApMetaV  = 0;
+static uint32_t g_lastApArtV   = 0;
 
 static void showToast(const char *msg, uint32_t ms = 2200) {
     if (!msg) return;
@@ -58,7 +64,9 @@ static void applyHardwareFromSettings(const char *toast = nullptr) {
     }
     g_display.setBrightnessPercent(g_cfg.screenPct);
     g_nightlight.setPercent(static_cast<float>(g_cfg.nightlightPct), 150);
-    g_audio.setVolumePercent(g_cfg.alarmVolume);
+    if (!g_airplay.isConnected()) {
+        g_audio.setVolumePercent(g_cfg.alarmVolume);
+    }
     if (toast) showToast(toast);
     g_dirty = true;
 }
@@ -205,6 +213,12 @@ static void renderNow() {
     st.nightlightPct = g_nightlight.getTargetPercent();
     st.weather       = &g_weather.data();
 
+    AirPlayState apState{};
+    g_airplay.getState(apState);
+    st.airplay       = &apState;
+    st.airplaySrc    = &g_airplay;
+    st.speakerMode   = g_speakerView;
+
     if (millis() < g_toastUntil && g_toastBuf[0] != '\0') {
         st.toastText = g_toastBuf;
     }
@@ -337,6 +351,7 @@ void setup() {
 
     g_store.begin();
     g_store.load(g_cfg);
+    g_cfg.nightlightPct = 0; // Always boot with nightlight off
 
     // ADC1 sensors
     analogReadResolution(12);
@@ -383,6 +398,20 @@ void setup() {
         }
     );
 
+    // AirPlay 1 (RAOP) wireless speaker — start after Display & Wi-Fi/lwIP are initialized
+    g_net.setOtaStartCallback([]() {
+        g_airplay.pauseForOta();
+        g_audio.stop();
+    });
+    if (g_airplay.begin("Lofted", [](uint8_t pct) {
+            g_audio.setVolumePercent(pct);
+            g_dirty = true;
+        })) {
+        g_audio.setStreamSource([](int16_t *out, size_t frames, void *ctx) -> bool {
+            return static_cast<AirPlayReceiver *>(ctx)->readStereo48k(out, frames);
+        }, &g_airplay);
+    }
+
     printHelp();
     renderNow();
 }
@@ -391,8 +420,26 @@ void loop() {
     g_nightlight.update();
     g_audio.loop();
     g_net.loop();
+    g_airplay.loop();
     g_weather.loop(g_net.isWifiConnected());
     handleSerial();
+
+    // Auto-enter Speaker Mode when AirPlay connects, restore clock face on disconnect
+    bool apConn = g_airplay.isConnected();
+    if (apConn != g_apWasConn) {
+        g_apWasConn   = apConn;
+        g_speakerView = apConn;
+        g_dirty = true;
+    }
+    if (apConn) {
+        AirPlayState apNow{};
+        g_airplay.getState(apNow);
+        if (apNow.metaVersion != g_lastApMetaV || apNow.artVersion != g_lastApArtV) {
+            g_lastApMetaV = apNow.metaVersion;
+            g_lastApArtV  = apNow.artVersion;
+            g_dirty = true;
+        }
+    }
 
     // Poll PCA9555 top buttons every 35 ms
     static uint32_t lastBtnPoll = 0;
@@ -411,9 +458,14 @@ void loop() {
             } else if (g_snoozed && (newlyPressed & 0x08)) {
                 cancelAlarmAndSnooze();
             } else if (newlyPressed & 0x01) {
-                g_cfg.faceIndex = (g_cfg.faceIndex + 1) % FACE_COUNT;
-                g_store.save(g_cfg);
-                showToast(ClockFaceRenderer::faceName(g_cfg.faceIndex));
+                if (g_airplay.isConnected()) {
+                    g_speakerView = !g_speakerView;
+                    showToast(g_speakerView ? "Speaker Mode" : ClockFaceRenderer::faceName(g_cfg.faceIndex));
+                } else {
+                    g_cfg.faceIndex = (g_cfg.faceIndex + 1) % FACE_COUNT;
+                    g_store.save(g_cfg);
+                    showToast(ClockFaceRenderer::faceName(g_cfg.faceIndex));
+                }
             } else if (newlyPressed & 0x02) {
                 int v = (g_cfg.nightlightPct >= 100) ? 0 : ((static_cast<int>(g_cfg.nightlightPct) / 20) + 1) * 20;
                 g_cfg.nightlightPct = (v > 100) ? 100 : static_cast<uint8_t>(v);

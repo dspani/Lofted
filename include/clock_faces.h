@@ -2,6 +2,7 @@
 #include "display.h"
 #include "settings.h"
 #include "weather.h"
+#include "airplay_raop.h"
 #include <time.h>
 
 struct ClockRenderState {
@@ -20,7 +21,10 @@ struct ClockRenderState {
     uint8_t   nextAlarmH    = 0;
     uint8_t   nextAlarmM    = 0;
     float     nightlightPct = 0.0f;
-    const WeatherData *weather = nullptr;
+    const WeatherData     *weather     = nullptr;
+    const AirPlayState    *airplay     = nullptr;
+    const AirPlayReceiver *airplaySrc  = nullptr;
+    bool                   speakerMode = false;
     const char *toastText   = nullptr;
 };
 
@@ -34,6 +38,11 @@ public:
                 const ClockRenderState &st);
 
 private:
+    LGFX_Sprite _artSprite;
+    bool        _artSpriteReady = false;
+    bool        _artHasImage    = false;
+    uint32_t    _cachedArtVer   = 0;
+
     void drawMinimalModern(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawEditorialSerif(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawRetroNixie(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
@@ -41,6 +50,7 @@ private:
     void drawOrbitalHorizon(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawLiveWeather(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawAnalogChrono(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
+    void drawSpeakerMode(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawWeatherIcon(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, int cx, int cy, int wmo, bool isDay);
     void drawToast(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const char *text);
     void drawAlarmBanner(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);

@@ -28,6 +28,11 @@ public:
     // Stop playback immediately and mute HT8691R speaker amp
     void stop();
 
+    // Optional external 48 kHz stereo PCM stream (e.g. AirPlay 1).
+    // Alarms and test chimes automatically take priority over the stream.
+    using StreamSourceFn = bool (*)(int16_t *outStereo48k, size_t frames, void *ctx);
+    void setStreamSource(StreamSourceFn fn, void *ctx);
+
     bool isPlaying() const { return _playing; }
     bool isCodecReady() const { return _codecReady; }
 
@@ -35,6 +40,8 @@ public:
 
 private:
     LoftieIOExpander *_io         = nullptr;
+    StreamSourceFn    _streamFn   = nullptr;
+    void             *_streamCtx  = nullptr;
     bool              _codecReady = false;
     bool              _i2sReady   = false;
     volatile bool     _playing    = false;
