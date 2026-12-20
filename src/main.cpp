@@ -182,14 +182,42 @@ static void checkAlarms(const struct tm &t, bool timeValid) {
     }
 }
 
-static void findNextAlarm(bool &found, uint8_t &h, uint8_t &m) {
+static void findNextAlarm(const struct tm &t, bool timeValid, bool &found, uint8_t &h, uint8_t &m) {
     found = false;
+    if (!timeValid) {
+        for (uint8_t i = 0; i < MAX_ALARMS; ++i) {
+            if (g_cfg.alarms[i].enabled) {
+                found = true;
+                h = g_cfg.alarms[i].hour;
+                m = g_cfg.alarms[i].minute;
+                return;
+            }
+        }
+        return;
+    }
+
+    int nowMin  = t.tm_hour * 60 + t.tm_min;
+    int nowWday = (t.tm_wday >= 0 && t.tm_wday < 7) ? t.tm_wday : 0;
+    int bestDelta = 8 * 1440;
+
     for (uint8_t i = 0; i < MAX_ALARMS; ++i) {
-        if (g_cfg.alarms[i].enabled) {
-            found = true;
-            h = g_cfg.alarms[i].hour;
-            m = g_cfg.alarms[i].minute;
-            return;
+        const AlarmSlot &a = g_cfg.alarms[i];
+        if (!a.enabled) continue;
+        uint8_t mask = a.daysMask ? a.daysMask : 0x7F;
+        int almMin = a.hour * 60 + a.minute;
+
+        for (int d = 0; d <= 7; ++d) {
+            if (d == 0 && almMin <= nowMin) continue;
+            int wd = (nowWday + d) % 7;
+            if ((mask & (1u << wd)) == 0) continue;
+            int delta = d * 1440 + (almMin - nowMin);
+            if (delta > 0 && delta < bestDelta) {
+                bestDelta = delta;
+                found = true;
+                h = a.hour;
+                m = a.minute;
+            }
+            break; // First valid day offset for this slot is its closest occurrence
         }
     }
 }
@@ -209,7 +237,7 @@ static void renderNow() {
         st.snoozeWakeH  = g_snoozeWakeH;
         st.snoozeWakeM  = g_snoozeWakeM;
     }
-    findNextAlarm(st.hasNextAlarm, st.nextAlarmH, st.nextAlarmM);
+    findNextAlarm(st.now, st.timeValid, st.hasNextAlarm, st.nextAlarmH, st.nextAlarmM);
     st.nightlightPct = g_nightlight.getTargetPercent();
     st.weather       = &g_weather.data();
 

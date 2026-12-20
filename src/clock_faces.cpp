@@ -91,6 +91,27 @@ void ClockFaceRenderer::render(LoftieDisplay &disp,
     canvas.pushSprite(0, 0);
 }
 
+static void formatAlarmShort(bool use24h, uint8_t h, uint8_t m, char *out, size_t n) {
+    if (use24h) {
+        snprintf(out, n, "%02u:%02u", h, m);
+    } else {
+        uint8_t h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        snprintf(out, n, "%u:%02u%s", h12, m, h >= 12 ? "p" : "a");
+    }
+}
+
+// Sets text size to targetScale, shrinking proportionally only if text exceeds maxW
+static void setFittedTextSize(LGFX_Sprite &c, const char *str, float targetScale, int maxW) {
+    c.setTextSize(1.0f);
+    int baseW = c.textWidth(str);
+    float sc = targetScale;
+    if (baseW > 0 && static_cast<int>(baseW * sc) > maxW) {
+        sc = static_cast<float>(maxW) / static_cast<float>(baseW);
+    }
+    c.setTextSize(sc);
+}
+
 void ClockFaceRenderer::drawMinimalModern(LoftieDisplay &d, LGFX_Sprite &c,
                                           const LoftieSettings &cfg, const ClockRenderState &st) {
     int w = c.width();
@@ -101,44 +122,43 @@ void ClockFaceRenderer::drawMinimalModern(LoftieDisplay &d, LGFX_Sprite &c,
     uint16_t colMuted  = cfg.redMode ? d.scaledColor(95, 12, 8)   : d.scaledColor(118, 124, 138);
     uint16_t colPill   = cfg.redMode ? d.scaledColor(38, 6, 4)    : d.scaledColor(28, 30, 36);
 
-    // Top status bar: next alarm pill (left) + Wi-Fi / AP / Nightlight (right)
+    // Top status bar: next closest alarm pill (left; snooze badge takes top center when snoozed)
     c.setFont(&fonts::Font2);
-    if (st.hasNextAlarm) {
-        char almBuf[24];
-        if (cfg.use24h) {
-            snprintf(almBuf, sizeof(almBuf), "ALM %02u:%02u", st.nextAlarmH, st.nextAlarmM);
-        } else {
-            uint8_t h12 = st.nextAlarmH % 12;
-            if (h12 == 0) h12 = 12;
-            snprintf(almBuf, sizeof(almBuf), "ALM %u:%02u%s", h12, st.nextAlarmM, st.nextAlarmH >= 12 ? "p" : "a");
-        }
+    if (!st.alarmSnoozed && st.hasNextAlarm) {
+        char tStr[12], almBuf[24];
+        formatAlarmShort(cfg.use24h, st.nextAlarmH, st.nextAlarmM, tStr, sizeof(tStr));
+        snprintf(almBuf, sizeof(almBuf), "ALM %s", tStr);
         int pw = c.textWidth(almBuf) + 16;
-        c.fillRoundRect(12, 10, pw, 22, 11, colPill);
+        c.fillRoundRect(12, 8, pw, 22, 11, colPill);
         c.setTextDatum(ML_DATUM);
         c.setTextColor(colAccent);
-        c.drawString(almBuf, 20, 21);
+        c.drawString(almBuf, 20, 19);
     }
 
-    c.setTextDatum(MR_DATUM);
-    c.setTextColor(colMuted);
-    if (st.apMode) {
-        c.drawString("AP: Lofted-Clock", w - 12, 21);
-    } else if (st.nightlightPct >= 0.5f) {
-        char nlBuf[20];
-        snprintf(nlBuf, sizeof(nlBuf), "NL %.0f%%", st.nightlightPct);
-        c.drawString(nlBuf, w - 12, 21);
-    } else if (st.wifiConnected) {
-        c.fillCircle(w - 16, 21, 3, colMuted);
+    if (!st.alarmSnoozed) {
+        c.setTextDatum(MR_DATUM);
+        c.setTextColor(colMuted);
+        if (st.apMode) {
+            c.drawString("AP: Lofted-Clock", w - 12, 19);
+        } else if (st.nightlightPct >= 0.5f) {
+            char nlBuf[20];
+            snprintf(nlBuf, sizeof(nlBuf), "NL %.0f%%", st.nightlightPct);
+            c.drawString(nlBuf, w - 12, 19);
+        } else if (st.wifiConnected) {
+            c.fillCircle(w - 16, 19, 3, colMuted);
+        }
     }
 
-    // Main time
+    // Main time (extra-large bold geometric numerals, auto-fit to screen width)
     char hhmm[12], ampm[4];
     formatTime(st.now, cfg.use24h, hhmm, sizeof(hhmm), ampm, sizeof(ampm));
 
     c.setTextDatum(MC_DATUM);
     c.setFont(w >= 300 ? &fonts::DejaVu72 : &fonts::DejaVu56);
+    setFittedTextSize(c, hhmm, w >= 300 ? 1.62f : 1.38f, w - 14);
     c.setTextColor(colMain);
-    c.drawString(hhmm, w / 2, h / 2 - 6);
+    c.drawString(hhmm, w / 2, h / 2 - 2);
+    c.setTextSize(1.0f);
 
     // Date + AM/PM row
     char dateBuf[36];
@@ -156,7 +176,7 @@ void ClockFaceRenderer::drawMinimalModern(LoftieDisplay &d, LGFX_Sprite &c,
 
     c.setFont(&fonts::Font2);
     c.setTextColor(colAccent);
-    c.drawString(dateBuf, w / 2, h / 2 + 50);
+    c.drawString(dateBuf, w / 2, h - 18);
 }
 
 void ClockFaceRenderer::drawEditorialSerif(LoftieDisplay &d, LGFX_Sprite &c,
@@ -171,17 +191,17 @@ void ClockFaceRenderer::drawEditorialSerif(LoftieDisplay &d, LGFX_Sprite &c,
     char hhmm[12], ampm[4];
     formatTime(st.now, cfg.use24h, hhmm, sizeof(hhmm), ampm, sizeof(ampm));
 
-    // Classic serif time
+    // Extra-large classic serif time, auto-fit to screen width
     c.setTextDatum(MC_DATUM);
     c.setFont(&fonts::FreeSerifBold24pt7b);
-    c.setTextSize(w >= 300 ? 1.65f : 1.35f);
+    setFittedTextSize(c, hhmm, w >= 300 ? 2.55f : 1.95f, w - 14);
     c.setTextColor(colMain);
-    c.drawString(hhmm, w / 2, h / 2 - 20);
+    c.drawString(hhmm, w / 2, h / 2 - 12);
     c.setTextSize(1.0f);
 
     // Subtle hairline divider
-    int ruleW = (w * 58) / 100;
-    c.drawFastHLine((w - ruleW) / 2, h / 2 + 26, ruleW, colRule);
+    int ruleW = (w * 64) / 100;
+    c.drawFastHLine((w - ruleW) / 2, h - 46, ruleW, colRule);
 
     // Full editorial date
     char dateBuf[40];
@@ -195,18 +215,24 @@ void ClockFaceRenderer::drawEditorialSerif(LoftieDisplay &d, LGFX_Sprite &c,
 
     c.setFont(&fonts::FreeSerif12pt7b);
     c.setTextColor(colGold);
-    c.drawString(dateBuf, w / 2, h / 2 + 52);
+    c.drawString(dateBuf, w / 2, h - 22);
 
-    // Subtle AM/PM or alarm cue at top center
-    c.setFont(&fonts::Font2);
-    c.setTextColor(colGold);
-    if (st.hasNextAlarm) {
-        char topBuf[32];
-        snprintf(topBuf, sizeof(topBuf), "%s  -  ALARM %02u:%02u",
-                 ampm[0] ? ampm : "24H", st.nextAlarmH, st.nextAlarmM);
-        c.drawString(topBuf, w / 2, 18);
-    } else if (ampm[0]) {
-        c.drawString(ampm, w / 2, 18);
+    // Subtle AM/PM + next closest alarm cue at top center (yields to snooze badge when snoozed)
+    if (!st.alarmSnoozed) {
+        c.setFont(&fonts::Font2);
+        c.setTextColor(colGold);
+        if (st.hasNextAlarm) {
+            char tStr[12], topBuf[36];
+            formatAlarmShort(cfg.use24h, st.nextAlarmH, st.nextAlarmM, tStr, sizeof(tStr));
+            if (ampm[0]) {
+                snprintf(topBuf, sizeof(topBuf), "%s  -  ALM %s", ampm, tStr);
+            } else {
+                snprintf(topBuf, sizeof(topBuf), "ALM %s", tStr);
+            }
+            c.drawString(topBuf, w / 2, 16);
+        } else if (ampm[0]) {
+            c.drawString(ampm, w / 2, 16);
+        }
     }
 }
 
@@ -220,31 +246,43 @@ void ClockFaceRenderer::drawRetroNixie(LoftieDisplay &d, LGFX_Sprite &c,
     uint16_t colGhost = cfg.redMode ? d.scaledColor(24, 4, 2)    : d.scaledColor(28, 12, 4);
     uint16_t colSub   = cfg.redMode ? d.scaledColor(140, 14, 10) : d.scaledColor(196, 92, 22);
 
+    // Next closest alarm at top center (yields to snooze badge when snoozed)
+    if (!st.alarmSnoozed && st.hasNextAlarm) {
+        char tStr[12], almBuf[24];
+        formatAlarmShort(cfg.use24h, st.nextAlarmH, st.nextAlarmM, tStr, sizeof(tStr));
+        snprintf(almBuf, sizeof(almBuf), "ALM %s", tStr);
+        c.setTextDatum(MC_DATUM);
+        c.setFont(&fonts::Font2);
+        c.setTextColor(colSub);
+        c.drawString(almBuf, w / 2, 16);
+    }
+
     char hhmm[12], ampm[4];
     formatTime(st.now, cfg.use24h, hhmm, sizeof(hhmm), ampm, sizeof(ampm));
 
     c.setTextDatum(MC_DATUM);
     c.setFont(w >= 300 ? &fonts::Font8 : &fonts::Font7);
+    setFittedTextSize(c, "88:88", w >= 300 ? 1.42f : 1.38f, w - 12);
 
     // Subtle ghosted "88:88" unlit tube segments
     c.setTextColor(colGhost);
-    c.drawString("88:88", w / 2, h / 2 - 8);
+    c.drawString("88:88", w / 2, h / 2 - 6);
 
     // Lit Nixie digits
     c.setTextColor(colGlow);
-    c.drawString(hhmm, w / 2, h / 2 - 8);
+    c.drawString(hhmm, w / 2, h / 2 - 6);
+    c.setTextSize(1.0f);
 
-    // Seconds + AM/PM + alarm indicator
+    // Seconds + AM/PM below digits
     char subBuf[32];
     if (st.timeValid) {
-        snprintf(subBuf, sizeof(subBuf), ":%02d  %s%s",
-                 st.now.tm_sec, ampm, st.hasNextAlarm ? "  [ALM]" : "");
+        snprintf(subBuf, sizeof(subBuf), ":%02d  %s", st.now.tm_sec, ampm);
     } else {
         snprintf(subBuf, sizeof(subBuf), "OFFLINE");
     }
     c.setFont(&fonts::Orbitron_Light_24);
     c.setTextColor(colSub);
-    c.drawString(subBuf, w / 2, h / 2 + 58);
+    c.drawString(subBuf, w / 2, h - 22);
 }
 
 void ClockFaceRenderer::drawUltraDarkNight(LoftieDisplay &d, LGFX_Sprite &c,
@@ -256,18 +294,33 @@ void ClockFaceRenderer::drawUltraDarkNight(LoftieDisplay &d, LGFX_Sprite &c,
     uint16_t colNight = cfg.redMode
         ? d.scaledColor(165, 12, 8)
         : d.scaledColor(175, 42, 14);
+    uint16_t colDim   = cfg.redMode
+        ? d.scaledColor(110, 8, 6)
+        : d.scaledColor(120, 28, 10);
 
     char hhmm[12], ampm[4];
     formatTime(st.now, cfg.use24h, hhmm, sizeof(hhmm), ampm, sizeof(ampm));
 
     c.setTextDatum(MC_DATUM);
-    c.setFont(&fonts::DejaVu56);
+    c.setFont(w >= 300 ? &fonts::DejaVu72 : &fonts::DejaVu56);
+    setFittedTextSize(c, hhmm, w >= 300 ? 1.72f : 1.45f, w - 12);
     c.setTextColor(colNight);
-    c.drawString(hhmm, w / 2, h / 2);
+    c.drawString(hhmm, w / 2, h / 2 - 6);
+    c.setTextSize(1.0f);
 
-    // Single tiny dot if an alarm is armed
-    if (st.hasNextAlarm) {
-        c.fillCircle(w / 2, h / 2 + 46, 3, colNight);
+    // Dim next closest (or snoozed) alarm time below
+    if (st.alarmSnoozed || st.hasNextAlarm) {
+        char tStr[12], almBuf[24];
+        if (st.alarmSnoozed) {
+            formatAlarmShort(cfg.use24h, st.snoozeWakeH, st.snoozeWakeM, tStr, sizeof(tStr));
+            snprintf(almBuf, sizeof(almBuf), "ZZZ %s", tStr);
+        } else {
+            formatAlarmShort(cfg.use24h, st.nextAlarmH, st.nextAlarmM, tStr, sizeof(tStr));
+            snprintf(almBuf, sizeof(almBuf), "ALM %s", tStr);
+        }
+        c.setFont(&fonts::Font2);
+        c.setTextColor(colDim);
+        c.drawString(almBuf, w / 2, h - 20);
     }
 }
 

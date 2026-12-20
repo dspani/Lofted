@@ -1,4 +1,5 @@
 #include "net_web.h"
+#include "web_icon.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -8,11 +9,34 @@
 
 static WebServer g_server(80);
 
+static const char kFaviconSvg[] PROGMEM =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'>"
+    "<defs><radialGradient id='g' cx='50%' cy='76%' r='60%'>"
+    "<stop offset='0%' stop-color='#f5a642' stop-opacity='.38'/>"
+    "<stop offset='100%' stop-color='#0e1014' stop-opacity='0'/>"
+    "</radialGradient></defs>"
+    "<rect width='128' height='128' rx='28' fill='#0e1014'/>"
+    "<rect width='128' height='128' rx='28' fill='url(#g)'/>"
+    "<circle cx='30' cy='30' r='2.2' fill='#9fb2d8'/>"
+    "<circle cx='96' cy='28' r='2.4' fill='#9fb2d8'/>"
+    "<circle cx='80' cy='42' r='1.6' fill='#9fb2d8' opacity='.7'/>"
+    "<line x1='20' y1='88' x2='108' y2='88' stroke='#30384c' stroke-width='3' stroke-linecap='round'/>"
+    "<path d='M26 88A38 38 0 0 1 102 88' fill='none' stroke='#f5a642' stroke-width='5' stroke-linecap='round'/>"
+    "<circle cx='44' cy='55' r='11' fill='#f5a642' opacity='.25'/>"
+    "<circle cx='44' cy='55' r='7.5' fill='#f5a642'/>"
+    "</svg>";
+
 static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="theme-color" content="#0e1014"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Lofted"/>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"/>
 <title>Lofted</title>
 <style>
   :root{--bg:#0e1014;--card:#171a21;--b:#262b36;--fg:#f2efe9;--mut:#8e96a8;--acc:#f5a642;--red:#e5483c;}
@@ -29,10 +53,19 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
   button,.pill{background:#222733;color:var(--fg);border:1px solid var(--b);border-radius:8px;padding:7px 11px;font-size:13px;cursor:pointer;}
   button.on,.pill.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;}
   button.red.on{background:var(--red);color:#fff;border-color:var(--red);}
-  input[type=text],input[type=password],input[type=time],select{background:#101319;color:var(--fg);border:1px solid var(--b);border-radius:8px;padding:7px 10px;font-size:14px;}
-  .alm{display:grid;grid-template-columns:auto 1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--b);}
+  input[type=text],input[type=password],select{background:#101319;color:var(--fg);border:1px solid var(--b);border-radius:8px;padding:7px 10px;font-size:14px;}
+  input[type=time]{-webkit-appearance:none;appearance:none;background:#101319;color:var(--fg);border:1px solid var(--b);border-radius:10px;padding:7px 12px;font-size:17px;font-weight:600;width:auto;min-width:118px;max-width:150px;text-align:center;}
+  .alm{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--b);}
   .alm:last-child{border-bottom:none;}
-  button.del{background:#2a191b;color:#f87171;border-color:#4c2328;padding:6px 9px;font-weight:700;}
+  .alm-r{display:flex;align-items:center;gap:10px;flex-shrink:0;}
+  .sw{position:relative;display:inline-block;width:44px;height:26px;flex-shrink:0;}
+  .sw input{opacity:0;width:0;height:0;position:absolute;}
+  .sw span{position:absolute;inset:0;background:#262b36;border-radius:13px;transition:.18s;cursor:pointer;}
+  .sw span:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#f2efe9;border-radius:50%;transition:.18s;}
+  .sw input:checked+span{background:var(--acc);}
+  .sw input:checked+span:before{transform:translateX(18px);background:#111;}
+  button.del{background:#2a191b;color:#f87171;border-color:#4c2328;padding:6px 10px;font-weight:700;border-radius:9px;}
+  button.add{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;padding:7px 14px;border-radius:9px;}
   .ok{color:#4ade80;font-size:13px;}
 </style>
 </head>
@@ -53,7 +86,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <div class="row"><label>Warm Nightlight (12-bit)</label><span class="val" id="nlVal">--</span></div>
+    <div class="row"><label>Warm Nightlight</label><span class="val" id="nlVal">--</span></div>
     <input id="nl" type="range" min="0" max="100" step="5" value="0"/>
     <div class="pills">
       <button onclick="setNl(0)">Off</button>
@@ -95,8 +128,8 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <form onsubmit="saveAlarms();return false;">
-      <div class="row"><label>Alarms</label><button type="submit">Save</button></div>
+    <form onsubmit="saveAlarms(-1,true);return false;">
+      <div class="row"><label>Alarms</label><span class="val" id="almCount"></span></div>
       <div id="alarms"></div>
     </form>
     <div class="row" style="margin-top:12px;"><label>Alarm Volume</label><span class="val" id="volVal">--</span></div>
@@ -120,7 +153,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="wifiCard" style="display:none">
     <form onsubmit="saveWifi();return false;">
       <div class="row"><label>Wi-Fi & Timezone</label></div>
       <div class="row"><input id="ssid" type="text" placeholder="Wi-Fi SSID" style="width:100%"/></div>
@@ -151,6 +184,7 @@ function render(){
     st += `  ·  ZZZ Snoozed (${m}:${s})`;
   }
   document.getElementById('status').textContent = st;
+  document.getElementById('wifiCard').style.display = (S.mode === 'Wi-Fi') ? 'none' : '';
   document.getElementById('btnStop').classList.toggle('on', !!S.snoozed);
   document.getElementById('scr').value = S.screenPct;
   document.getElementById('scrVal').textContent = S.screenPct==0?'Blackout':(S.screenPct<=20?S.screenPct+'% (Ultra-Dark)':S.screenPct+'%');
@@ -184,21 +218,22 @@ function render(){
   if(S.alarms && (!box.dataset.built || document.activeElement.closest('#alarms') === null)){
     box.dataset.built = '1';
     const active = S.alarms.filter(a => a.active);
+    const cnt = active.filter(a => a.enabled).length;
+    document.getElementById('almCount').textContent = active.length ? `${cnt} active` : 'None';
     let html = active.map((a, idx) => {
       const hh = String(a.hour).padStart(2,'0'), mm = String(a.minute).padStart(2,'0');
       return `<div class="alm" data-idx="${idx}">
-        <input type="checkbox" class="ae" ${a.enabled?'checked':''} onchange="saveAlarms()"/>
-        <input type="text" class="al" value="${a.label}" placeholder="Label" style="width:100%"/>
-        <input type="time" class="at" value="${hh}:${mm}"/>
-        <button type="button" class="del" title="Remove" onclick="delAlarm(${idx})">✕</button>
+        <input type="time" class="at" value="${hh}:${mm}" onchange="saveAlarms()"/>
+        <div class="alm-r">
+          <label class="sw"><input type="checkbox" class="ae" ${a.enabled?'checked':''} onchange="saveAlarms()"/><span></span></label>
+          <button type="button" class="del" title="Remove" onclick="delAlarm(${idx})">✕</button>
+        </div>
       </div>`;
     }).join('');
     if(active.length < 4){
       html += `<div class="alm" data-new="1">
-        <span style="color:var(--mut);font-size:16px;padding:0 3px;">+</span>
-        <input type="text" id="newAl" placeholder="New alarm label..." style="width:100%"/>
-        <input type="time" id="newAt" value=""/>
-        <button type="submit" style="padding:6px 10px;">Add</button>
+        <input type="time" id="newAt" value="07:00"/>
+        <button type="submit" class="add">+ Add</button>
       </div>`;
     }
     box.innerHTML = html;
@@ -227,20 +262,18 @@ document.getElementById('snz').addEventListener('input', e=>{ document.getElemen
 document.getElementById('snz').addEventListener('change', e=>push({snoozeMin:e.target.value}));
 document.getElementById('sunSec').addEventListener('input', e=>{ const v=Number(e.target.value); document.getElementById('sunVal').textContent = v>=60?`${Math.floor(v/60)}m ${v%60}s`:`${v}s`; });
 document.getElementById('sunSec').addEventListener('change', e=>push({sunriseSec:e.target.value}));
-async function saveAlarms(removeIdx = -1){
+async function saveAlarms(removeIdx = -1, addNew = false){
   const list = [];
   document.querySelectorAll('#alarms .alm[data-idx]').forEach((row, i)=>{
     if(i === removeIdx) return;
     const en = row.querySelector('.ae').checked ? 1 : 0;
-    const lbl = row.querySelector('.al').value.trim() || 'Alarm';
     const [h,m] = (row.querySelector('.at').value || '07:00').split(':');
-    list.push({active:1, en, h:Number(h), m:Number(m), lbl});
+    list.push({active:1, en, h:Number(h), m:Number(m), lbl:'Alarm'});
   });
   const newAt = document.getElementById('newAt');
-  const newAl = document.getElementById('newAl');
-  if(removeIdx < 0 && newAt && newAt.value && list.length < 4){
+  if(addNew && removeIdx < 0 && newAt && newAt.value && list.length < 4){
     const [h,m] = newAt.value.split(':');
-    list.push({active:1, en:1, h:Number(h), m:Number(m), lbl:(newAl.value.trim() || 'Alarm')});
+    list.push({active:1, en:1, h:Number(h), m:Number(m), lbl:'Alarm'});
   }
   const p = {};
   for(let i=0;i<4;i++){
@@ -443,6 +476,18 @@ void LoftieNetWeb::setupRoutes() {
 
     g_server.on("/", HTTP_GET, []() {
         g_server.send_P(200, "text/html", kIndexHtml);
+    });
+
+    g_server.on("/favicon.svg", HTTP_GET, []() {
+        g_server.sendHeader("Cache-Control", "public, max-age=604800");
+        g_server.send_P(200, "image/svg+xml", kFaviconSvg);
+    });
+
+    g_server.on("/apple-touch-icon.png", HTTP_GET, []() {
+        g_server.sendHeader("Cache-Control", "public, max-age=604800");
+        g_server.send_P(200, "image/png",
+                        reinterpret_cast<const char *>(kAppleTouchIconPng),
+                        sizeof(kAppleTouchIconPng));
     });
 
     g_server.on("/api/state", HTTP_GET, [buildStateJson]() {
