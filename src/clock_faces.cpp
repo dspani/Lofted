@@ -1,6 +1,8 @@
 #include "clock_faces.h"
+#include <esp_heap_caps.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static const char *kDaysShort[]   = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
 static const char *kMonthsShort[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -48,29 +50,33 @@ void ClockFaceRenderer::render(LoftieDisplay &disp,
 
     canvas.fillSprite(TFT_BLACK);
 
-    switch (cfg.faceIndex) {
-        case FACE_EDITORIAL_SERIF:
-            drawEditorialSerif(disp, canvas, cfg, st);
-            break;
-        case FACE_RETRO_NIXIE:
-            drawRetroNixie(disp, canvas, cfg, st);
-            break;
-        case FACE_ULTRA_DARK_NIGHT:
-            drawUltraDarkNight(disp, canvas, cfg, st);
-            break;
-        case FACE_ORBITAL_HORIZON:
-            drawOrbitalHorizon(disp, canvas, cfg, st);
-            break;
-        case FACE_LIVE_WEATHER:
-            drawLiveWeather(disp, canvas, cfg, st);
-            break;
-        case FACE_ANALOG_CHRONO:
-            drawAnalogChrono(disp, canvas, cfg, st);
-            break;
-        case FACE_MINIMAL_MODERN:
-        default:
-            drawMinimalModern(disp, canvas, cfg, st);
-            break;
+    if (st.speakerMode && st.airplay && st.airplay->connected) {
+        drawSpeakerMode(disp, canvas, cfg, st);
+    } else {
+        switch (cfg.faceIndex) {
+            case FACE_EDITORIAL_SERIF:
+                drawEditorialSerif(disp, canvas, cfg, st);
+                break;
+            case FACE_RETRO_NIXIE:
+                drawRetroNixie(disp, canvas, cfg, st);
+                break;
+            case FACE_ULTRA_DARK_NIGHT:
+                drawUltraDarkNight(disp, canvas, cfg, st);
+                break;
+            case FACE_ORBITAL_HORIZON:
+                drawOrbitalHorizon(disp, canvas, cfg, st);
+                break;
+            case FACE_LIVE_WEATHER:
+                drawLiveWeather(disp, canvas, cfg, st);
+                break;
+            case FACE_ANALOG_CHRONO:
+                drawAnalogChrono(disp, canvas, cfg, st);
+                break;
+            case FACE_MINIMAL_MODERN:
+            default:
+                drawMinimalModern(disp, canvas, cfg, st);
+                break;
+        }
     }
 
     if (st.alarmActive) {
@@ -863,4 +869,249 @@ void ClockFaceRenderer::drawToast(LoftieDisplay &d, LGFX_Sprite &c,
     c.setTextDatum(MC_DATUM);
     c.setTextColor(fg);
     c.drawString(text, w / 2, y + 12);
+}
+
+static bool getPngDims(const uint8_t *buf, size_t len, uint16_t &w, uint16_t &h) {
+    if (len < 24) return false;
+    if (buf[0] != 0x89 || buf[1] != 'P' || buf[2] != 'N' || buf[3] != 'G') return false;
+    uint32_t pw = (static_cast<uint32_t>(buf[16]) << 24) | (static_cast<uint32_t>(buf[17]) << 16) |
+                  (static_cast<uint32_t>(buf[18]) << 8)  | buf[19];
+    uint32_t ph = (static_cast<uint32_t>(buf[20]) << 24) | (static_cast<uint32_t>(buf[21]) << 16) |
+                  (static_cast<uint32_t>(buf[22]) << 8)  | buf[23];
+    if (pw == 0 || ph == 0 || pw > 4096 || ph > 4096) return false;
+    w = static_cast<uint16_t>(pw);
+    h = static_cast<uint16_t>(ph);
+    return true;
+}
+
+static bool getJpegDims(const uint8_t *buf, size_t len, uint16_t &w, uint16_t &h) {
+    if (len < 4 || buf[0] != 0xFF || buf[1] != 0xD8) return false;
+    size_t i = 2;
+    while (i + 9 < len) {
+        if (buf[i] != 0xFF) { i++; continue; }
+        while (i < len && buf[i] == 0xFF) i++;
+        if (i >= len) break;
+        uint8_t marker = buf[i++];
+        if (marker == 0xD9 || marker == 0xDA) break;
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (i + 2 > len) break;
+        uint16_t segLen = static_cast<uint16_t>((buf[i] << 8) | buf[i + 1]);
+        if (segLen < 2 || i + segLen > len) break;
+        if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2 || marker == 0xC3) {
+            if (i + 7 < len) {
+                h = static_cast<uint16_t>((buf[i + 3] << 8) | buf[i + 4]);
+                w = static_cast<uint16_t>((buf[i + 5] << 8) | buf[i + 6]);
+                return (w > 0 && h > 0);
+            }
+            break;
+        }
+        i += segLen;
+    }
+    return false;
+}
+
+// Draws up to maxLines word-wrapped lines and returns the Y coordinate below the last line
+static int drawWrappedText(LGFX_Sprite &c, const char *text, int x, int y,
+                           int maxW, int lineH, int maxLines) {
+    if (!text || !text[0]) return y;
+    const char *p = text;
+    int line = 0;
+    while (*p && line < maxLines) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+
+        char buf[96];
+        size_t len = 0;
+        size_t lastSpace = 0;
+        const char *q = p;
+
+        while (*q && len + 1 < sizeof(buf)) {
+            buf[len] = *q;
+            buf[len + 1] = '\0';
+            if (*q == ' ') lastSpace = len;
+            if (c.textWidth(buf) > maxW) {
+                if (lastSpace > 0 && line + 1 < maxLines) {
+                    len = lastSpace;
+                }
+                break;
+            }
+            len++;
+            q++;
+        }
+
+        if (len == 0) {
+            buf[0] = *p++;
+            buf[1] = '\0';
+            len = 1;
+        } else {
+            buf[len] = '\0';
+            p += len;
+        }
+
+        // Ellipsis on last line if more text remains
+        if (line + 1 == maxLines && *p != '\0') {
+            while (len > 1 && c.textWidth(buf) + c.textWidth("...") > maxW) {
+                buf[--len] = '\0';
+            }
+            if (len + 3 < sizeof(buf)) {
+                strcpy(buf + len, "...");
+            }
+        }
+
+        c.drawString(buf, x, y + line * lineH);
+        line++;
+    }
+    return y + line * lineH;
+}
+
+void ClockFaceRenderer::drawSpeakerMode(LoftieDisplay &d, LGFX_Sprite &c,
+                                        const LoftieSettings &cfg, const ClockRenderState &st) {
+    static constexpr int ART_SIZE = 152;
+    const int w = c.width();
+    const int h = c.height();
+    const AirPlayState &ap = *st.airplay;
+
+    uint16_t colTitle  = cfg.redMode ? d.scaledColor(245, 28, 18)  : d.scaledColor(250, 248, 244);
+    uint16_t colArtist = cfg.redMode ? d.scaledColor(185, 20, 14)  : d.scaledColor(255, 186, 102);
+    uint16_t colMuted  = cfg.redMode ? d.scaledColor(110, 14, 10)  : d.scaledColor(126, 134, 148);
+    uint16_t colTrack  = cfg.redMode ? d.scaledColor(42, 8, 6)     : d.scaledColor(36, 40, 48);
+    uint16_t colLive   = cfg.redMode ? d.scaledColor(220, 28, 18)  : d.scaledColor(84, 214, 134);
+    uint16_t colFrame  = cfg.redMode ? d.scaledColor(70, 12, 8)    : d.scaledColor(48, 52, 62);
+
+    // Lazy-init 152x152 PSRAM sprite for decoded album art
+    if (!_artSpriteReady) {
+        _artSprite.setColorDepth(16);
+        _artSprite.setPsram(true);
+        _artSpriteReady = _artSprite.createSprite(ART_SIZE, ART_SIZE);
+    }
+
+    // Re-decode album art only when artVersion changes
+    if (_artSpriteReady && st.airplaySrc && ap.artVersion != _cachedArtVer) {
+        _cachedArtVer = ap.artVersion;
+        _artHasImage  = false;
+        _artSprite.fillSprite(TFT_BLACK);
+
+        if (ap.artLen > 0) {
+            uint8_t *tmp = static_cast<uint8_t *>(
+                heap_caps_malloc(ap.artLen, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+            );
+            if (tmp) {
+                bool isPng = false;
+                uint32_t ver = 0;
+                size_t got = st.airplaySrc->copyAlbumArt(tmp, ap.artLen, isPng, ver);
+                if (got > 0) {
+                    uint16_t iw = 0, ih = 0;
+                    bool gotDims = isPng ? getPngDims(tmp, got, iw, ih)
+                                         : getJpegDims(tmp, got, iw, ih);
+                    float sx = (gotDims && iw > 0) ? (static_cast<float>(ART_SIZE) / iw) : 0.25f;
+                    float sy = (gotDims && ih > 0) ? (static_cast<float>(ART_SIZE) / ih) : 0.25f;
+                    float sc = (sx < sy) ? sx : sy;
+                    int ox = (gotDims && iw > 0) ? (ART_SIZE - static_cast<int>(iw * sc)) / 2 : 0;
+                    int oy = (gotDims && ih > 0) ? (ART_SIZE - static_cast<int>(ih * sc)) / 2 : 0;
+
+                    if (isPng) {
+                        _artHasImage = _artSprite.drawPng(tmp, got, ox, oy, ART_SIZE, ART_SIZE, 0, 0, sc, sc);
+                    } else {
+                        _artHasImage = _artSprite.drawJpg(tmp, got, ox, oy, ART_SIZE, ART_SIZE, 0, 0, sc, sc);
+                    }
+                    Serial.printf("[AIRPLAY] Art decode %s: %ux%u (%u B, sc=%.3f)\n",
+                                  _artHasImage ? "OK" : "FAIL", iw, ih, static_cast<unsigned>(got), sc);
+                }
+                free(tmp);
+            }
+        }
+    }
+
+    // --- Top bar: AIRPLAY status (left) + live clock time (right) ---
+    c.setFont(&fonts::Font2);
+    uint16_t dotCol = ap.playing ? colLive : colMuted;
+    c.fillCircle(20, 18, 4, dotCol);
+    c.setTextDatum(ML_DATUM);
+    c.setTextColor(ap.playing ? colTitle : colMuted);
+    c.drawString(ap.playing ? "AIRPLAY" : "AIRPLAY · PAUSED", 30, 18);
+
+    char hhmm[12] = "--:--";
+    char ampm[4]  = "";
+    if (st.timeValid) {
+        formatTime(st.now, cfg.use24h, hhmm, sizeof(hhmm), ampm, sizeof(ampm));
+    }
+    char timeStr[20];
+    if (ampm[0]) snprintf(timeStr, sizeof(timeStr), "%s %s", hhmm, ampm);
+    else         snprintf(timeStr, sizeof(timeStr), "%s", hhmm);
+    c.setTextDatum(MR_DATUM);
+    c.setTextColor(colTitle);
+    c.drawString(timeStr, w - 14, 18);
+
+    // --- Left: Album art (or sleek vinyl placeholder) ---
+    const int artX = 14;
+    const int artY = 38;
+    if (_artSpriteReady && _artHasImage) {
+        _artSprite.pushSprite(&c, artX, artY);
+        c.drawRoundRect(artX - 1, artY - 1, ART_SIZE + 2, ART_SIZE + 2, 6, colFrame);
+    } else {
+        c.fillRoundRect(artX, artY, ART_SIZE, ART_SIZE, 10, colTrack);
+        c.drawRoundRect(artX, artY, ART_SIZE, ART_SIZE, 10, colFrame);
+        int cx = artX + ART_SIZE / 2;
+        int cy = artY + ART_SIZE / 2;
+        c.drawCircle(cx, cy, 52, colFrame);
+        c.drawCircle(cx, cy, 38, colFrame);
+        c.drawCircle(cx, cy, 24, colFrame);
+        c.fillCircle(cx, cy, 14, colArtist);
+        c.fillCircle(cx, cy, 4, TFT_BLACK);
+    }
+
+    // --- Right: Song title, Artist, Album ---
+    const int textX = artX + ART_SIZE + 14;
+    const int textW = w - textX - 12;
+    int curY = artY + 12;
+
+    c.setTextDatum(TL_DATUM);
+    c.setFont(&fonts::Font2);
+    c.setTextColor(colTitle);
+    const char *songStr = ap.title[0] ? ap.title : "AirPlay Audio";
+    curY = drawWrappedText(c, songStr, textX, curY, textW, 19, 3);
+
+    curY += 8;
+    c.setTextColor(colArtist);
+    const char *artistStr = ap.artist[0] ? ap.artist : "Lofted Speaker";
+    curY = drawWrappedText(c, artistStr, textX, curY, textW, 18, 2);
+
+    if (ap.album[0] && curY < artY + ART_SIZE - 18) {
+        curY += 6;
+        c.setTextColor(colMuted);
+        drawWrappedText(c, ap.album, textX, curY, textW, 16, 1);
+    }
+
+    // --- Bottom: Progress bar & Volume ---
+    const int barX = 14;
+    const int barY = h - 34;
+    const int barW = w - 28;
+    c.fillRoundRect(barX, barY, barW, 4, 2, colTrack);
+    if (ap.progressDurSec > 0) {
+        int fillW = static_cast<int>((static_cast<uint64_t>(ap.progressPosSec) * barW) / ap.progressDurSec);
+        if (fillW > barW) fillW = barW;
+        if (fillW > 0) {
+            c.fillRoundRect(barX, barY, fillW, 4, 2, colArtist);
+        }
+        char posBuf[12], durBuf[12];
+        snprintf(posBuf, sizeof(posBuf), "%u:%02u",
+                 static_cast<unsigned>(ap.progressPosSec / 60),
+                 static_cast<unsigned>(ap.progressPosSec % 60));
+        snprintf(durBuf, sizeof(durBuf), "%u:%02u",
+                 static_cast<unsigned>(ap.progressDurSec / 60),
+                 static_cast<unsigned>(ap.progressDurSec % 60));
+        c.setFont(&fonts::Font2);
+        c.setTextColor(colMuted);
+        c.setTextDatum(TL_DATUM);
+        c.drawString(posBuf, barX, barY + 8);
+        c.setTextDatum(TR_DATUM);
+        c.drawString(durBuf, barX + barW, barY + 8);
+    }
+
+    char volBuf[16];
+    snprintf(volBuf, sizeof(volBuf), "VOL %u%%", ap.volumePct);
+    c.setFont(&fonts::Font2);
+    c.setTextColor(colMuted);
+    c.setTextDatum(TC_DATUM);
+    c.drawString(volBuf, w / 2, barY + 8);
 }

@@ -7,3 +7,4 @@ serial.log
 *.pyc
 __pycache__/
 .DS_Store
+include/airport_key.h

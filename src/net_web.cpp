@@ -350,6 +350,10 @@ void LoftieNetWeb::startMdnsAndOta() {
         Serial.println("[MDNS] http://lofted.local ready");
     }
     ArduinoOTA.setHostname("lofted");
+    ArduinoOTA.onStart([this]() {
+        Serial.println("[OTA] ArduinoOTA upload starting...");
+        if (_onOtaStart) _onOtaStart();
+    });
     ArduinoOTA.begin();
     _otaReady = true;
     Serial.println("[OTA] ArduinoOTA ready (lofted.local)");
@@ -582,10 +586,11 @@ void LoftieNetWeb::setupRoutes() {
             g_server.send(200, "text/plain", ok ? "Update OK! Rebooting..." : "Update FAILED!");
             if (ok) { delay(400); ESP.restart(); }
         },
-        []() {
+        [this]() {
             HTTPUpload &up = g_server.upload();
             if (up.status == UPLOAD_FILE_START) {
                 Serial.printf("[OTA] Receiving: %s\n", up.filename.c_str());
+                if (_onOtaStart) _onOtaStart();
                 Update.begin(UPDATE_SIZE_UNKNOWN);
             } else if (up.status == UPLOAD_FILE_WRITE) {
                 Update.write(up.buf, up.currentSize);

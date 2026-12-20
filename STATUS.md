@@ -45,6 +45,12 @@ Replace the stock cloud-dependent Loftie firmware with a fast, standalone custom
   - 3 linearly interpolated synthesized wake-up tones (**Morning Bell**, **Gentle Chord**, **Classic Chime**), hardware+PCM volume control, Web UI **Test Sound** and **Stop / Dismiss** buttons — **verified clean on speaker**.
   - **Pending verification:** End-to-end live test of a scheduled alarm triggering (gentle wake-up light ramp + looping alarm audio + button/Web UI dismiss).
 
+### M4 — AirPlay 1 (RAOP) Wireless Speaker & Now Playing Mode (Done)
+- **Standalone AirPlay 1 Receiver (`src/airplay_raop.cpp`, `src/alac_decoder.cpp`):**
+  - Advertises `_raop._tcp` (`Lofted`) over mDNS with RSA `Apple-Challenge` signing, AES-128-CBC audio decryption, bit-exact CoreAudio-verified ALAC & L16 PCM decoding, adaptive 44.1→48 kHz clock-drift resampling, RTP sequence filtering + `FLUSH` watermark tracking, and paced album-art TCP downloads.
+  - Full `NPCA110B` hardware volume control (`0xAD87` + `0xAD86` latch strobe) with logarithmic volume curve (`0x28..0x44`), auto-pause on OTA firmware uploads, and nightlight forced off on boot.
+  - **Now Playing Speaker Mode (`src/clock_faces.cpp`):** Auto-switches on AirPlay connect to display JPEG/PNG album art (up to 768 KB in PSRAM), song title, artist, album, progress bar, live clock time, and volume (top button 1 toggles back to clock faces).
+
 ---
 
 ## Roadmap
@@ -55,4 +61,5 @@ Replace the stock cloud-dependent Loftie firmware with a fast, standalone custom
 | **M1: Hardware Bring-Up** | Display, dimming, nightlight, amp mute, I2C/RTC/ADC | **Done** |
 | **M2: Clock UI, Weather & Wireless OTA** | 7 custom faces, pure-black animated weather, NVS settings, local Web UI, OTA | **Done** |
 | **M3: Audio & Alarm Engine** | `NPCA110B` + `I2S0` + `HT8691R` audio, 3 wake-up chimes, volume & Web UI controls | **Done** *(scheduled alarm trigger ready for live test)* |
-| **M4: Polish & Extras (Optional)** | Snooze timer (e.g. 9 min), day-of-week alarm picker, ambient-light auto-dimming (`ADC1`), top-button UX mapping, internal LittleFS SD card MP3 playback | **Planned** |
+| **M4: AirPlay 1 Wireless Speaker** | Standalone RAOP receiver, bit-exact ALAC decoder, Now Playing album art & metadata, logarithmic hardware volume, OTA auto-pause | **Done** |
+| **M5: Polish & Extras (Optional)** | Day-of-week alarm picker, ambient-light auto-dimming (`ADC1`), internal LittleFS SD card MP3 playback | **Planned** |
