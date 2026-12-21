@@ -202,7 +202,7 @@ function render(){
   }
   document.getElementById('status').textContent = st;
   document.getElementById('wifiCard').style.display = (S.mode === 'Wi-Fi') ? 'none' : '';
-  document.getElementById('btnStop').classList.toggle('on', !!S.snoozed);
+  document.getElementById('btnStop').classList.toggle('on', !!(S.snoozed || S.alarmActive));
   document.getElementById('scr').value = S.screenPct;
   document.getElementById('scrVal').textContent = S.screenPct==0?'Blackout':(S.screenPct<=20?S.screenPct+'% (Ultra-Dark)':S.screenPct+'%');
   document.getElementById('nl').value = S.nightlightPct;
@@ -352,7 +352,8 @@ void LoftieNetWeb::begin(LoftieSettings *cfg, SettingsManager *store, WeatherSer
                          LoftieAudio *audio, ChangeCallback onSettingsChanged,
                          std::function<void()> onSnoozeAlarm,
                          std::function<void()> onDismissAlarm,
-                         std::function<bool(uint16_t &remSec)> getSnoozeStatus) {
+                         std::function<bool(uint16_t &remSec)> getSnoozeStatus,
+                         std::function<bool()> getAlarmActive) {
     _cfg = cfg;
     _store = store;
     _weather = weather;
@@ -361,6 +362,7 @@ void LoftieNetWeb::begin(LoftieSettings *cfg, SettingsManager *store, WeatherSer
     _onSnooze = onSnoozeAlarm;
     _onDismiss = onDismissAlarm;
     _getSnooze = getSnoozeStatus;
+    _getAlarmActive = getAlarmActive;
 
     WiFi.setHostname("lofted");
     if (_cfg->wifiSsid[0] != '\0') {
@@ -386,6 +388,7 @@ void LoftieNetWeb::connectWifi(const char *ssid, const char *pass) {
 void LoftieNetWeb::startApFallback() {
     _connecting = false;
     _apMode = true;
+    _apRetryAt = millis() + 300000UL; // Retry saved Wi-Fi after 5 min if no AP clients are connected
     WiFi.mode(WIFI_AP);
     static const char *kApPass = LOFTED_AP_PASSWORD;
     if (strlen(kApPass) >= 8) {
@@ -439,9 +442,17 @@ void LoftieNetWeb::loop() {
             configTzTime(_cfg->tzString, "pool.ntp.org", "time.nist.gov");
             startMdnsAndOta();
             if (_onChange) _onChange("Wi-Fi Connected");
-        } else if (millis() - _connectStart > 15000) {
+        } else if (millis() - _connectStart > 20000) {
             Serial.println("[WIFI] Connect timed out -> starting AP fallback");
             startApFallback();
+        }
+    } else if (_apMode && _cfg && _cfg->wifiSsid[0] != '\0' &&
+               static_cast<int32_t>(millis() - _apRetryAt) >= 0) {
+        if (WiFi.softAPgetStationNum() == 0) {
+            Serial.println("[WIFI] Retrying saved Wi-Fi from AP fallback...");
+            connectWifi(_cfg->wifiSsid, _cfg->wifiPass);
+        } else {
+            _apRetryAt = millis() + 300000UL;
         }
     }
 
@@ -480,6 +491,9 @@ void LoftieNetWeb::setupRoutes() {
         j += "\"autoDim\":" + String(_cfg->autoDim ? "true" : "false") + ",";
         uint16_t snzRem = 0;
         bool snzOn = (_getSnooze && _getSnooze(snzRem));
+        bool almOn = (_getAlarmActive && _getAlarmActive());
+        j += "\"alarmActive\":" + String(almOn ? "true" : "false") + ",";
+        j += "\"uptimeSec\":" + String(millis() / 1000UL) + ",";
         j += "\"snoozed\":" + String(snzOn ? "true" : "false") + ",";
         j += "\"snoozeRemSec\":" + String(snzRem) + ",";
         j += "\"wifiSsid\":\"" + escapeJson(_cfg->wifiSsid) + "\",";

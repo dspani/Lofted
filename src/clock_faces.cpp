@@ -44,8 +44,8 @@ void ClockFaceRenderer::render(LoftieDisplay &disp,
                                LGFX_Sprite &canvas,
                                const LoftieSettings &cfg,
                                const ClockRenderState &st) {
-    if (cfg.screenPct == 0) {
-        return; // True hardware blackout
+    if (cfg.screenPct == 0 && !st.alarmActive) {
+        return; // True hardware blackout (wakes automatically during an active alarm)
     }
 
     canvas.fillSprite(TFT_BLACK);

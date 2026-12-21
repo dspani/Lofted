@@ -15,7 +15,8 @@ public:
                ChangeCallback onSettingsChanged,
                std::function<void()> onSnoozeAlarm,
                std::function<void()> onDismissAlarm,
-               std::function<bool(uint16_t &remSec)> getSnoozeStatus);
+               std::function<bool(uint16_t &remSec)> getSnoozeStatus,
+               std::function<bool()> getAlarmActive = nullptr);
     void loop();
 
     bool isWifiConnected() const;
@@ -37,10 +38,12 @@ private:
     std::function<void()> _onSnooze;
     std::function<void()> _onDismiss;
     std::function<bool(uint16_t &)> _getSnooze;
+    std::function<bool()> _getAlarmActive;
     std::function<void()> _onOtaStart;
     bool             _apMode = false;
     bool             _otaReady = false;
     uint32_t         _connectStart = 0;
+    uint32_t         _apRetryAt    = 0;
     bool             _connecting = false;
 
     void startApFallback();

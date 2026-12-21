@@ -390,6 +390,11 @@ void setup() {
     Wire.begin(LoftiePins::I2C_SDA, LoftiePins::I2C_SCL, LoftiePins::I2C_FREQ_HZ);
     Serial.printf("[PCA9555] init (amp muted): %s\n", g_io.begin() ? "OK" : "FAIL");
 
+    // Apply saved timezone BEFORE seeding from PCF8563 RTC so mktime() uses local TZ (not UTC)
+    if (g_cfg.tzString[0] != '\0') {
+        setenv("TZ", g_cfg.tzString, 1);
+        tzset();
+    }
     g_rtcPresent = g_rtc.begin();
     Serial.printf("[PCF8563] init: %s\n", g_rtcPresent ? "OK" : "FAIL");
     seedSystemTimeFromRtc();
@@ -423,6 +428,9 @@ void setup() {
             int32_t remMs = static_cast<int32_t>(g_snoozeUntil - millis());
             remSec = (remMs > 0) ? static_cast<uint16_t>(remMs / 1000) : 0;
             return true;
+        },
+        []() -> bool {
+            return g_alarmActive;
         }
     );
 

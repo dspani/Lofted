@@ -187,8 +187,9 @@ void LoftieAudio::setStreamSource(StreamSourceFn fn, void *ctx) {
 void LoftieAudio::loop() {
     bool want = _wantAmp;
     if (want != _ampState) {
-        _ampState = want;
-        if (_io) _io->setAmpEnable(want);
+        if (!_io || _io->setAmpEnable(want)) {
+            _ampState = want;
+        }
     }
 }
 
@@ -281,9 +282,13 @@ void LoftieAudio::audioTaskLoop() {
         }
 
         uint8_t tone = _toneId;
-        float volGain = (_volPct / 100.0f) * 0.45f;
+        // Hardware NPCA110B handles volume scaling; keep clean digital headroom (~0.78x) so alarms are clearly audible
+        float volGain = (_volPct > 0) ? 0.78f : 0.0f;
         float alarmRamp = _looping ? fminf(1.0f, (millis() - _playStartMs) / 2500.0f) : 1.0f;
         float master = volGain * alarmRamp;
+
+        // Wrap sampleIdx every 9.6s (exact LCM of 3.2s and 1.2s tone cycles) so float t never loses precision
+        static constexpr uint32_t CYCLE_SAMPLES = (SAMPLE_RATE * 96u) / 10u;
 
         for (int i = 0; i < 512; ++i) {
             float t = static_cast<float>(sampleIdx) / static_cast<float>(SAMPLE_RATE);
@@ -322,10 +327,10 @@ void LoftieAudio::audioTaskLoop() {
                 }
             }
 
-            int16_t pcm16 = static_cast<int16_t>(constrain(s * master * 26000.0f, -32767.0f, 32767.0f));
+            int16_t pcm16 = static_cast<int16_t>(constrain(s * master * 28000.0f, -32767.0f, 32767.0f));
             buf[i * 2 + 0] = pcm16;
             buf[i * 2 + 1] = pcm16;
-            sampleIdx++;
+            if (++sampleIdx >= CYCLE_SAMPLES) sampleIdx = 0;
         }
 
         size_t written = 0;
