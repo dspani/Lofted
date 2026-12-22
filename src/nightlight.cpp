@@ -29,6 +29,10 @@ void WarmNightlight::setPercent(float pct, uint32_t fadeMs) {
     if (pct < 0.0f) pct = 0.0f;
     if (pct > 100.0f) pct = 100.0f;
 
+    if (fabsf(_targetPct - pct) < 0.01f && (_fadeDur > 0 || fabsf(_currentPct - pct) < 0.01f)) {
+        return;
+    }
+
     _targetPct = pct;
     if (fadeMs == 0) {
         _currentPct = pct;

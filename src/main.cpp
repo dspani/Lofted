@@ -31,6 +31,8 @@ static AirPlayReceiver   g_airplay;
 static bool     g_rtcPresent   = false;
 static bool     g_rtcSyncedNtp = false;
 static uint8_t  g_appliedRot   = 255;
+static uint8_t  g_appliedNlPct = 255;
+static uint32_t g_lastNlActivityMs = 0;
 static uint8_t  g_lastBtns     = 0;
 static bool     g_alarmActive  = false;
 static char     g_alarmLabel[24] = "";
@@ -63,7 +65,12 @@ static void applyHardwareFromSettings(const char *toast = nullptr) {
         g_canvas.createSprite(g_display.width(), g_display.height());
     }
     g_display.setBrightnessPercent(g_cfg.screenPct);
-    g_nightlight.setPercent(static_cast<float>(g_cfg.nightlightPct), 150);
+    if (g_appliedNlPct != g_cfg.nightlightPct) {
+        uint32_t fadeMs = (g_appliedNlPct == 255) ? 0 : 650;
+        g_appliedNlPct = g_cfg.nightlightPct;
+        g_lastNlActivityMs = millis();
+        g_nightlight.setPercent(static_cast<float>(g_cfg.nightlightPct), fadeMs);
+    }
     if (!g_airplay.isConnected()) {
         g_audio.setVolumePercent(g_cfg.alarmVolume);
     }
@@ -503,11 +510,16 @@ void loop() {
                     showToast(ClockFaceRenderer::faceName(g_cfg.faceIndex));
                 }
             } else if (newlyPressed & 0x02) {
-                int v = (g_cfg.nightlightPct >= 100) ? 0 : ((static_cast<int>(g_cfg.nightlightPct) / 20) + 1) * 20;
-                g_cfg.nightlightPct = (v > 100) ? 100 : static_cast<uint8_t>(v);
+                if (g_cfg.nightlightPct > 0 && (millis() - g_lastNlActivityMs >= 30000UL)) {
+                    g_cfg.nightlightPct = 0;
+                } else {
+                    int v = (g_cfg.nightlightPct >= 100) ? 0 : ((static_cast<int>(g_cfg.nightlightPct) / 20) + 1) * 20;
+                    g_cfg.nightlightPct = (v > 100) ? 100 : static_cast<uint8_t>(v);
+                }
                 g_store.save(g_cfg);
                 char b[28];
-                snprintf(b, sizeof(b), "Nightlight %u%%", g_cfg.nightlightPct);
+                if (g_cfg.nightlightPct == 0) snprintf(b, sizeof(b), "Nightlight OFF");
+                else                          snprintf(b, sizeof(b), "Nightlight %u%%", g_cfg.nightlightPct);
                 applyHardwareFromSettings(b);
             } else if (newlyPressed & 0x04) {
                 int v = (g_cfg.screenPct == 0) ? 100 : ((static_cast<int>(g_cfg.screenPct) - 1) / 20) * 20;
