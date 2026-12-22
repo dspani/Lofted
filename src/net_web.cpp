@@ -232,15 +232,18 @@ function render(){
   if(!document.getElementById('ssid').value) document.getElementById('ssid').value = S.wifiSsid || '';
   if(!document.getElementById('tz').value) document.getElementById('tz').value = S.tzString || '';
   const box = document.getElementById('alarms');
-  if(S.alarms && (!box.dataset.built || document.activeElement.closest('#alarms') === null)){
+  const editingAlarms = document.activeElement && document.activeElement.closest('#alarms') !== null;
+  if(S.alarms && (!box.dataset.built || !editingAlarms)){
     box.dataset.built = '1';
-    const active = S.alarms.filter(a => a.active);
+    const active = S.alarms.filter(a => a.active)
+      .sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute));
     const cnt = active.filter(a => a.enabled).length;
     document.getElementById('almCount').textContent = active.length ? `${cnt} active` : 'None';
     let html = active.map((a, idx) => {
       const hh = String(a.hour).padStart(2,'0'), mm = String(a.minute).padStart(2,'0');
+      const v = `${hh}:${mm}`;
       return `<div class="alm" data-idx="${idx}">
-        <input type="time" class="at" value="${hh}:${mm}" onchange="saveAlarms()"/>
+        <input type="time" class="at" value="${v}" data-orig="${v}" onblur="if(this.value&&this.value!==this.dataset.orig)saveAlarms()"/>
         <div class="alm-r">
           <label class="sw"><input type="checkbox" class="ae" ${a.enabled?'checked':''} onchange="saveAlarms()"/><span></span></label>
           <button type="button" class="del" title="Remove" onclick="delAlarm(${idx})">✕</button>
@@ -292,6 +295,7 @@ async function saveAlarms(removeIdx = -1, addNew = false){
     const [h,m] = newAt.value.split(':');
     list.push({active:1, en:1, h:Number(h), m:Number(m), lbl:'Alarm'});
   }
+  list.sort((a, b) => (a.h * 60 + a.m) - (b.h * 60 + b.m));
   const p = {};
   for(let i=0;i<4;i++){
     const a = list[i];
