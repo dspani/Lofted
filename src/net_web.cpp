@@ -13,6 +13,9 @@
 #ifndef LOFTED_AP_PASSWORD
 #define LOFTED_AP_PASSWORD ""
 #endif
+#ifndef LOFTED_GIT_HASH
+#define LOFTED_GIT_HASH "unknown"
+#endif
 
 static WebServer g_server(80);
 
@@ -59,7 +62,8 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
   :root{--bg:#0e1014;--card:#171a21;--b:#262b36;--fg:#f2efe9;--mut:#8e96a8;--acc:#f5a642;--red:#e5483c;}
   *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   body{margin:0;background:var(--bg);color:var(--fg);padding:16px;max-width:520px;margin:auto;}
-  h1{font-size:20px;margin:4px 0 2px;letter-spacing:.3px;}
+  h1{font-size:20px;margin:4px 0 2px;letter-spacing:.3px;display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
+  .ver{font-family:ui-monospace,monospace;font-size:12px;font-weight:500;color:var(--mut);background:var(--card);border:1px solid var(--b);border-radius:6px;padding:2px 7px;}
   .sub{color:var(--mut);font-size:13px;margin-bottom:16px;}
   .card{background:var(--card);border:1px solid var(--b);border-radius:14px;padding:14px 16px;margin-bottom:12px;}
   .row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;}
@@ -87,7 +91,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1>Lofted</h1>
+  <h1><span>Lofted</span><span class="ver" id="ver">--</span></h1>
   <div class="sub" id="status">Loading...</div>
 
   <div class="card">
@@ -201,6 +205,7 @@ function render(){
     st += `  ·  ZZZ Snoozed (${m}:${s})`;
   }
   document.getElementById('status').textContent = st;
+  if(S.gitHash) document.getElementById('ver').textContent = S.gitHash;
   document.getElementById('wifiCard').style.display = (S.mode === 'Wi-Fi') ? 'none' : '';
   document.getElementById('btnStop').classList.toggle('on', !!(S.snoozed || S.alarmActive));
   document.getElementById('scr').value = S.screenPct;
@@ -498,6 +503,7 @@ void LoftieNetWeb::setupRoutes() {
         bool almOn = (_getAlarmActive && _getAlarmActive());
         j += "\"alarmActive\":" + String(almOn ? "true" : "false") + ",";
         j += "\"uptimeSec\":" + String(millis() / 1000UL) + ",";
+        j += "\"gitHash\":\"" LOFTED_GIT_HASH "\",";
         j += "\"snoozed\":" + String(snzOn ? "true" : "false") + ",";
         j += "\"snoozeRemSec\":" + String(snzRem) + ",";
         j += "\"wifiSsid\":\"" + escapeJson(_cfg->wifiSsid) + "\",";
