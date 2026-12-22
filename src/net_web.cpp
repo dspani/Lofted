@@ -62,8 +62,9 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
   :root{--bg:#0e1014;--card:#171a21;--b:#262b36;--fg:#f2efe9;--mut:#8e96a8;--acc:#f5a642;--red:#e5483c;}
   *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   body{margin:0;background:var(--bg);color:var(--fg);padding:16px;max-width:520px;margin:auto;}
-  h1{font-size:20px;margin:4px 0 2px;letter-spacing:.3px;display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
-  .ver{font-family:ui-monospace,monospace;font-size:12px;font-weight:500;color:var(--mut);background:var(--card);border:1px solid var(--b);border-radius:6px;padding:2px 7px;}
+  h1{font-size:20px;margin:4px 0 2px;letter-spacing:.3px;display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  a.ver{font-family:ui-monospace,monospace;font-size:12px;font-weight:500;color:var(--mut);background:var(--card);border:1px solid var(--b);border-radius:7px;padding:3px 8px;text-decoration:none;}
+  a.ver:hover{color:var(--acc);border-color:var(--acc);}
   .sub{color:var(--mut);font-size:13px;margin-bottom:16px;}
   .card{background:var(--card);border:1px solid var(--b);border-radius:14px;padding:14px 16px;margin-bottom:12px;}
   .row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;}
@@ -91,7 +92,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1><span>Lofted</span><span class="ver" id="ver">--</span></h1>
+  <h1><span>Lofted</span><a class="ver" id="ver" href="https://github.com/dspani/Lofted" target="_blank" rel="noopener">Build --</a></h1>
   <div class="sub" id="status">Loading...</div>
 
   <div class="card">
@@ -205,7 +206,14 @@ function render(){
     st += `  ·  ZZZ Snoozed (${m}:${s})`;
   }
   document.getElementById('status').textContent = st;
-  if(S.gitHash) document.getElementById('ver').textContent = S.gitHash;
+  if(S.gitHash){
+    const v = document.getElementById('ver');
+    const clean = S.gitHash.replace(/-dirty$/, '');
+    v.textContent = 'Build ' + S.gitHash + ' ↗';
+    v.href = clean !== 'unknown'
+      ? 'https://github.com/dspani/Lofted/commit/' + encodeURIComponent(clean)
+      : 'https://github.com/dspani/Lofted';
+  }
   document.getElementById('wifiCard').style.display = (S.mode === 'Wi-Fi') ? 'none' : '';
   document.getElementById('btnStop').classList.toggle('on', !!(S.snoozed || S.alarmActive));
   document.getElementById('scr').value = S.screenPct;
@@ -524,6 +532,7 @@ void LoftieNetWeb::setupRoutes() {
     };
 
     g_server.on("/", HTTP_GET, []() {
+        g_server.sendHeader("Cache-Control", "no-store");
         g_server.send_P(200, "text/html", kIndexHtml);
     });
 
@@ -612,6 +621,20 @@ void LoftieNetWeb::setupRoutes() {
             if (g_server.hasArg("ah" + si)) _cfg->alarms[i].hour    = constrain(g_server.arg("ah" + si).toInt(), 0, 23);
             if (g_server.hasArg("am" + si)) _cfg->alarms[i].minute  = constrain(g_server.arg("am" + si).toInt(), 0, 59);
             if (g_server.hasArg("al" + si)) strlcpy(_cfg->alarms[i].label, g_server.arg("al" + si).c_str(), sizeof(_cfg->alarms[i].label));
+        }
+        // Keep active alarms sorted chronologically (inactive slots at the end)
+        for (uint8_t i = 0; i + 1 < MAX_ALARMS; ++i) {
+            for (uint8_t j = i + 1; j < MAX_ALARMS; ++j) {
+                bool ai = (_cfg->alarms[i].daysMask & 0x80) != 0;
+                bool aj = (_cfg->alarms[j].daysMask & 0x80) != 0;
+                int ti = _cfg->alarms[i].hour * 60 + _cfg->alarms[i].minute;
+                int tj = _cfg->alarms[j].hour * 60 + _cfg->alarms[j].minute;
+                if ((!ai && aj) || (ai && aj && tj < ti)) {
+                    AlarmSlot tmp = _cfg->alarms[i];
+                    _cfg->alarms[i] = _cfg->alarms[j];
+                    _cfg->alarms[j] = tmp;
+                }
+            }
         }
         _store->saveAlarms(*_cfg);
         if (_onChange) _onChange("Alarms Updated");
