@@ -544,8 +544,8 @@ void loop() {
                 applyHardwareFromSettings();
                 showLevelToast(2, g_cfg.nightlightPct);
             } else if (newlyPressed & 0x04) {
-                int v = (g_cfg.screenPct == 0) ? 100 : ((static_cast<int>(g_cfg.screenPct) - 1) / 20) * 20;
-                g_cfg.screenPct = static_cast<uint8_t>(v);
+                int v = (g_cfg.screenPct >= 100) ? 0 : ((static_cast<int>(g_cfg.screenPct) / 20) + 1) * 20;
+                g_cfg.screenPct = (v > 100) ? 100 : static_cast<uint8_t>(v);
                 g_store.save(g_cfg);
                 applyHardwareFromSettings();
                 showLevelToast(1, g_cfg.screenPct);
