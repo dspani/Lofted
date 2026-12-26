@@ -42,8 +42,10 @@ static uint32_t g_snoozeUntil  = 0;
 static uint8_t  g_snoozeWakeH  = 0;
 static uint8_t  g_snoozeWakeM  = 0;
 
-static char     g_toastBuf[48] = "";
-static uint32_t g_toastUntil   = 0;
+static char     g_toastBuf[48]   = "";
+static uint8_t  g_toastLevelKind = 0;
+static uint8_t  g_toastLevelPct  = 0;
+static uint32_t g_toastUntil     = 0;
 static bool     g_dirty        = true;
 static bool     g_apWasConn    = false;
 static bool     g_speakerView  = false;
@@ -52,8 +54,17 @@ static uint32_t g_lastApArtV   = 0;
 
 static void showToast(const char *msg, uint32_t ms = 2200) {
     if (!msg) return;
+    g_toastLevelKind = 0;
     strlcpy(g_toastBuf, msg, sizeof(g_toastBuf));
     g_toastUntil = millis() + ms;
+    g_dirty = true;
+}
+
+static void showLevelToast(uint8_t kind, uint8_t pct, uint32_t ms = 2200) {
+    g_toastLevelKind = kind;
+    g_toastLevelPct  = pct;
+    g_toastBuf[0]    = '\0';
+    g_toastUntil     = millis() + ms;
     g_dirty = true;
 }
 
@@ -74,7 +85,15 @@ static void applyHardwareFromSettings(const char *toast = nullptr) {
     if (!g_airplay.isConnected()) {
         g_audio.setVolumePercent(g_cfg.alarmVolume);
     }
-    if (toast) showToast(toast);
+    if (toast) {
+        if (strcmp(toast, "Screen Updated") == 0) {
+            showLevelToast(1, g_cfg.screenPct);
+        } else if (strcmp(toast, "Nightlight Updated") == 0) {
+            showLevelToast(2, g_cfg.nightlightPct);
+        } else {
+            showToast(toast);
+        }
+    }
     g_dirty = true;
 }
 
@@ -254,8 +273,13 @@ static void renderNow() {
     st.airplaySrc    = &g_airplay;
     st.speakerMode   = g_speakerView;
 
-    if (millis() < g_toastUntil && g_toastBuf[0] != '\0') {
-        st.toastText = g_toastBuf;
+    if (millis() < g_toastUntil) {
+        if (g_toastLevelKind != 0) {
+            st.toastLevelKind = g_toastLevelKind;
+            st.toastLevelPct  = g_toastLevelPct;
+        } else if (g_toastBuf[0] != '\0') {
+            st.toastText = g_toastBuf;
+        }
     }
 
     if (st.timeValid && st.wifiConnected) {
@@ -517,17 +541,14 @@ void loop() {
                     g_cfg.nightlightPct = (v > 100) ? 100 : static_cast<uint8_t>(v);
                 }
                 g_store.save(g_cfg);
-                char b[28];
-                if (g_cfg.nightlightPct == 0) snprintf(b, sizeof(b), "Nightlight OFF");
-                else                          snprintf(b, sizeof(b), "Nightlight %u%%", g_cfg.nightlightPct);
-                applyHardwareFromSettings(b);
+                applyHardwareFromSettings();
+                showLevelToast(2, g_cfg.nightlightPct);
             } else if (newlyPressed & 0x04) {
                 int v = (g_cfg.screenPct == 0) ? 100 : ((static_cast<int>(g_cfg.screenPct) - 1) / 20) * 20;
                 g_cfg.screenPct = static_cast<uint8_t>(v);
                 g_store.save(g_cfg);
-                char b[28];
-                snprintf(b, sizeof(b), "Screen %u%%", g_cfg.screenPct);
-                applyHardwareFromSettings(b);
+                applyHardwareFromSettings();
+                showLevelToast(1, g_cfg.screenPct);
             } else if (newlyPressed & 0x08) {
                 g_cfg.redMode = !g_cfg.redMode;
                 g_store.save(g_cfg);
@@ -539,7 +560,7 @@ void loop() {
 
     // Clear expired toast
     static bool toastWasVisible = false;
-    bool toastNow = (millis() < g_toastUntil && g_toastBuf[0] != '\0');
+    bool toastNow = (millis() < g_toastUntil && (g_toastLevelKind != 0 || g_toastBuf[0] != '\0'));
     if (toastWasVisible && !toastNow) g_dirty = true;
     toastWasVisible = toastNow;
 

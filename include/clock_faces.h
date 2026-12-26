@@ -25,7 +25,9 @@ struct ClockRenderState {
     const AirPlayState    *airplay     = nullptr;
     const AirPlayReceiver *airplaySrc  = nullptr;
     bool                   speakerMode = false;
-    const char *toastText   = nullptr;
+    const char *toastText      = nullptr;
+    uint8_t     toastLevelKind = 0; // 0=none, 1=Screen Brightness, 2=Nightlight
+    uint8_t     toastLevelPct  = 0; // 0..100 (displayed as 5-bar chart)
 };
 
 class ClockFaceRenderer {
@@ -53,6 +55,7 @@ private:
     void drawSpeakerMode(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawWeatherIcon(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, int cx, int cy, int wmo, bool isDay);
     void drawToast(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const char *text);
+    void drawLevelHud(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, uint8_t kind, uint8_t pct);
     void drawAlarmBanner(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
     void drawSnoozeBadge(LoftieDisplay &d, LGFX_Sprite &c, const LoftieSettings &cfg, const ClockRenderState &st);
 

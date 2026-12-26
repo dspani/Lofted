@@ -84,7 +84,9 @@ void ClockFaceRenderer::render(LoftieDisplay &disp,
     } else if (st.alarmSnoozed) {
         drawSnoozeBadge(disp, canvas, cfg, st);
     }
-    if (st.toastText && st.toastText[0] != '\0') {
+    if (st.toastLevelKind != 0) {
+        drawLevelHud(disp, canvas, cfg, st.toastLevelKind, st.toastLevelPct);
+    } else if (st.toastText && st.toastText[0] != '\0') {
         drawToast(disp, canvas, cfg, st.toastText);
     }
 
@@ -922,6 +924,79 @@ void ClockFaceRenderer::drawToast(LoftieDisplay &d, LGFX_Sprite &c,
     c.setTextDatum(MC_DATUM);
     c.setTextColor(fg);
     c.drawString(text, w / 2, y + 12);
+}
+
+void ClockFaceRenderer::drawLevelHud(LoftieDisplay &d, LGFX_Sprite &c,
+                                     const LoftieSettings &cfg, uint8_t kind, uint8_t pct) {
+    const int w = c.width();
+    const int h = c.height();
+    const int boxW = (w - 28 < 248) ? (w - 28) : 248;
+    const int boxH = 58;
+    const int x = (w - boxW) / 2;
+    const int y = h - boxH - 14;
+
+    const bool isLight = (kind == 2);
+    uint16_t bg     = cfg.redMode ? d.scaledColor(34, 6, 4)    : d.scaledColor(22, 26, 34);
+    uint16_t border = cfg.redMode ? d.scaledColor(120, 16, 10) : d.scaledColor(64, 72, 88);
+    uint16_t colOff = cfg.redMode ? d.scaledColor(58, 10, 8)   : d.scaledColor(46, 52, 64);
+    uint16_t colOn  = cfg.redMode
+        ? d.scaledColor(245, 34, 22)
+        : (isLight ? d.scaledColor(255, 186, 82) : d.scaledColor(246, 244, 238));
+    uint16_t colTxt = cfg.redMode ? d.scaledColor(210, 28, 18) : d.scaledColor(196, 202, 214);
+
+    // Outer HUD card
+    c.fillRoundRect(x, y, boxW, boxH, 16, bg);
+    c.drawRoundRect(x, y, boxW, boxH, 16, border);
+
+    // Left icon + label
+    const int icx = x + 30;
+    const int icy = y + 21;
+    if (isLight) {
+        // Warm nightlight dome + base glow icon
+        c.fillCircle(icx, icy - 1, 7, colOn);
+        c.fillRect(icx - 7, icy - 1, 15, 7, bg);
+        c.fillRoundRect(icx - 8, icy + 2, 16, 3, 1, colOn);
+        c.drawFastHLine(icx - 5, icy + 7, 10, colOn);
+    } else {
+        // Screen brightness sun icon
+        c.fillCircle(icx, icy, 5, colOn);
+        for (int a = 0; a < 8; ++a) {
+            float rad = a * 0.78539816f;
+            int x1 = icx + static_cast<int>(roundf(cosf(rad) * 8.0f));
+            int y1 = icy + static_cast<int>(roundf(sinf(rad) * 8.0f));
+            int x2 = icx + static_cast<int>(roundf(cosf(rad) * 11.0f));
+            int y2 = icy + static_cast<int>(roundf(sinf(rad) * 11.0f));
+            c.drawLine(x1, y1, x2, y2, colOn);
+        }
+    }
+    c.setFont(&fonts::Font2);
+    c.setTextDatum(MC_DATUM);
+    c.setTextColor(colTxt);
+    c.drawString(isLight ? "LIGHT" : "SCREEN", icx, y + boxH - 13);
+
+    // Round percentage to nearest fifth (0..5 bars); keep >0% at >=1 bar so low glow looks active
+    int bars = 0;
+    if (pct > 0) {
+        bars = static_cast<int>((static_cast<int>(pct) + 10) / 20);
+        if (bars < 1) bars = 1;
+        if (bars > 5) bars = 5;
+    }
+
+    // 5-segment ascending bar chart on the right
+    static const int kBarH[5] = { 12, 17, 22, 27, 32 };
+    const int barW   = (boxW >= 230) ? 20 : 16;
+    const int gap    = (boxW >= 230) ? 9  : 7;
+    const int totalW = 5 * barW + 4 * gap;
+    const int startX = x + boxW - 18 - totalW;
+    const int baseY  = y + boxH - 13;
+
+    for (int i = 0; i < 5; ++i) {
+        int bx = startX + i * (barW + gap);
+        int bh = kBarH[i];
+        int by = baseY - bh;
+        bool lit = (i < bars);
+        c.fillRoundRect(bx, by, barW, bh, 4, lit ? colOn : colOff);
+    }
 }
 
 static bool getPngDims(const uint8_t *buf, size_t len, uint16_t &w, uint16_t &h) {

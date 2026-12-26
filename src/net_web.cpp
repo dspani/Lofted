@@ -88,7 +88,12 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
   .sw input:checked+span:before{transform:translateX(18px);background:#111;}
   button.del{background:#2a191b;color:#f87171;border-color:#4c2328;padding:6px 10px;font-weight:700;border-radius:9px;}
   button.add{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;padding:7px 14px;border-radius:9px;}
+  details.card>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--fg);}
+  details.card>summary::-webkit-details-marker{display:none;}
+  details.card>summary:after{content:"▸";color:var(--mut);font-size:13px;}
+  details.card[open]>summary:after{content:"▾";}
   .ok{color:#4ade80;font-size:13px;}
+  .err{color:#f87171;font-size:13px;margin-top:4px;}
 </style>
 </head>
 <body>
@@ -99,9 +104,9 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
     <div class="row"><label>Screen Brightness</label><span class="val" id="scrVal">--</span></div>
     <input id="scr" type="range" min="0" max="100" step="5" value="75"/>
     <div class="pills">
-      <button onclick="setScr(0)">Blackout</button>
-      <button onclick="setScr(1)">1% Ultra</button>
-      <button onclick="setScr(10)">10% Dark</button>
+      <button onclick="setScr(0)">0%</button>
+      <button onclick="setScr(1)">1%</button>
+      <button onclick="setScr(10)">10%</button>
       <button onclick="setScr(50)">50%</button>
       <button onclick="setScr(100)">100%</button>
     </div>
@@ -111,8 +116,8 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
     <div class="row"><label>Warm Nightlight</label><span class="val" id="nlVal">--</span></div>
     <input id="nl" type="range" min="0" max="100" step="5" value="0"/>
     <div class="pills">
-      <button onclick="setNl(0)">Off</button>
-      <button onclick="setNl(3)">3% Glow</button>
+      <button onclick="setNl(0)">0%</button>
+      <button onclick="setNl(3)">3%</button>
       <button onclick="setNl(25)">25%</button>
       <button onclick="setNl(60)">60%</button>
       <button onclick="setNl(100)">100%</button>
@@ -153,6 +158,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
     <form onsubmit="saveAlarms(-1,true);return false;">
       <div class="row"><label>Alarms</label><span class="val" id="almCount"></span></div>
       <div id="alarms"></div>
+      <div id="almMsg" class="err"></div>
     </form>
     <div class="row" style="margin-top:12px;"><label>Alarm Volume</label><span class="val" id="volVal">--</span></div>
     <input id="vol" type="range" min="0" max="100" step="5" value="65"/>
@@ -162,7 +168,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
       <button id="btnSun" onclick="toggle('sunriseFade')">Wake-Up Nightlight Fade</button>
       <span class="val" id="sunVal">30s</span>
     </div>
-    <input id="sunSec" type="range" min="10" max="300" step="10" value="30"/>
+    <input id="sunSec" type="range" min="5" max="60" step="5" value="30"/>
     <div class="pills" id="tones" style="margin-top:10px;">
       <button data-t="0" onclick="setTone(0)">Morning Bell</button>
       <button data-t="1" onclick="setTone(1)">Gentle Chord</button>
@@ -185,16 +191,16 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!DOCTYPE html>
     </form>
   </div>
 
-  <div class="card">
-    <div class="row"><label>Wireless OTA Update (.bin)</label></div>
-    <form id="otaForm" method="POST" action="/ota" enctype="multipart/form-data">
+  <details class="card">
+    <summary>Wireless OTA Update (.bin)</summary>
+    <form id="otaForm" method="POST" action="/ota" enctype="multipart/form-data" style="margin-top:10px;">
       <div class="row">
         <input type="file" name="update" accept=".bin" style="font-size:13px;max-width:70%"/>
         <button type="submit">Flash</button>
       </div>
     </form>
     <div id="otaMsg" class="sub" style="margin:4px 0 0;"></div>
-  </div>
+  </details>
 
 <script>
 let S = {};
@@ -217,7 +223,7 @@ function render(){
   document.getElementById('wifiCard').style.display = (S.mode === 'Wi-Fi') ? 'none' : '';
   document.getElementById('btnStop').classList.toggle('on', !!(S.snoozed || S.alarmActive));
   document.getElementById('scr').value = S.screenPct;
-  document.getElementById('scrVal').textContent = S.screenPct==0?'Blackout':(S.screenPct<=20?S.screenPct+'% (Ultra-Dark)':S.screenPct+'%');
+  document.getElementById('scrVal').textContent = S.screenPct + '%';
   document.getElementById('nl').value = S.nightlightPct;
   document.getElementById('nlVal').textContent = S.nightlightPct + '%';
   if(S.alarmVolume !== undefined){
@@ -231,9 +237,10 @@ function render(){
   }
   document.getElementById('btnSun').classList.toggle('on', !!S.sunriseFade);
   if(S.sunriseSec !== undefined){
-    document.getElementById('sunSec').value = S.sunriseSec;
+    const sv = Math.min(60, Math.max(5, S.sunriseSec));
+    document.getElementById('sunSec').value = sv;
     document.getElementById('sunSec').disabled = !S.sunriseFade;
-    document.getElementById('sunVal').textContent = S.sunriseFade ? (S.sunriseSec >= 60 ? `${Math.floor(S.sunriseSec/60)}m ${S.sunriseSec%60}s` : `${S.sunriseSec}s`) : 'Off';
+    document.getElementById('sunVal').textContent = S.sunriseFade ? (sv >= 60 ? '1m' : `${sv}s`) : 'Off';
   }
   document.querySelectorAll('#tones button').forEach(b=>b.classList.toggle('on', Number(b.dataset.t)===S.alarmTone));
   document.querySelectorAll('#faces button').forEach(b=>b.classList.toggle('on', Number(b.dataset.f)===S.faceIndex));
@@ -265,7 +272,7 @@ function render(){
     }).join('');
     if(active.length < 4){
       html += `<div class="alm" data-new="1">
-        <input type="time" id="newAt" value="07:00"/>
+        <input type="time" id="newAt" value=""/>
         <button type="submit" class="add">+ Add</button>
       </div>`;
     }
@@ -293,20 +300,46 @@ document.getElementById('vol').addEventListener('input', e=>{ document.getElemen
 document.getElementById('vol').addEventListener('change', e=>setVol(e.target.value));
 document.getElementById('snz').addEventListener('input', e=>{ document.getElementById('snzVal').textContent = e.target.value + ' min'; });
 document.getElementById('snz').addEventListener('change', e=>push({snoozeMin:e.target.value}));
-document.getElementById('sunSec').addEventListener('input', e=>{ const v=Number(e.target.value); document.getElementById('sunVal').textContent = v>=60?`${Math.floor(v/60)}m ${v%60}s`:`${v}s`; });
+document.getElementById('sunSec').addEventListener('input', e=>{ const v=Number(e.target.value); document.getElementById('sunVal').textContent = v>=60?'1m':`${v}s`; });
 document.getElementById('sunSec').addEventListener('change', e=>push({sunriseSec:e.target.value}));
 async function saveAlarms(removeIdx = -1, addNew = false){
+  const msg = document.getElementById('almMsg');
+  if(msg) msg.textContent = '';
   const list = [];
+  const seen = new Set();
+  let dup = false;
   document.querySelectorAll('#alarms .alm[data-idx]').forEach((row, i)=>{
     if(i === removeIdx) return;
     const en = row.querySelector('.ae').checked ? 1 : 0;
     const [h,m] = (row.querySelector('.at').value || '07:00').split(':');
+    const key = Number(h)*60 + Number(m);
+    if(seen.has(key)){ dup = true; return; }
+    seen.add(key);
     list.push({active:1, en, h:Number(h), m:Number(m), lbl:'Alarm'});
   });
   const newAt = document.getElementById('newAt');
-  if(addNew && removeIdx < 0 && newAt && newAt.value && list.length < 4){
-    const [h,m] = newAt.value.split(':');
-    list.push({active:1, en:1, h:Number(h), m:Number(m), lbl:'Alarm'});
+  if(addNew && removeIdx < 0){
+    if(!newAt || !newAt.value){
+      if(msg) msg.textContent = 'Select a time first';
+      if(newAt) newAt.focus();
+      return;
+    }
+    if(list.length < 4){
+      const [h,m] = newAt.value.split(':');
+      const key = Number(h)*60 + Number(m);
+      if(seen.has(key)){
+        if(msg) msg.textContent = 'An alarm already exists for that time';
+        return;
+      }
+      seen.add(key);
+      list.push({active:1, en:1, h:Number(h), m:Number(m), lbl:'Alarm'});
+    }
+  }
+  if(dup){
+    if(msg) msg.textContent = 'An alarm already exists for that time';
+    document.getElementById('alarms').dataset.built = '';
+    render();
+    return;
   }
   list.sort((a, b) => (a.h * 60 + a.m) - (b.h * 60 + b.m));
   const p = {};
@@ -584,7 +617,7 @@ void LoftieNetWeb::setupRoutes() {
             toast = _cfg->sunriseFade ? "Wake-Up Fade ON" : "Wake-Up Fade OFF";
         }
         if (g_server.hasArg("sunriseSec")) {
-            _cfg->sunriseSec = static_cast<uint16_t>(constrain(g_server.arg("sunriseSec").toInt(), 5, 300));
+            _cfg->sunriseSec = static_cast<uint16_t>(constrain(g_server.arg("sunriseSec").toInt(), 5, 60));
             toast = "Fade Duration Updated";
         }
         if (g_server.hasArg("faceIndex")) {
@@ -622,13 +655,18 @@ void LoftieNetWeb::setupRoutes() {
             if (g_server.hasArg("am" + si)) _cfg->alarms[i].minute  = constrain(g_server.arg("am" + si).toInt(), 0, 59);
             if (g_server.hasArg("al" + si)) strlcpy(_cfg->alarms[i].label, g_server.arg("al" + si).c_str(), sizeof(_cfg->alarms[i].label));
         }
-        // Keep active alarms sorted chronologically (inactive slots at the end)
+        // Keep active alarms sorted chronologically and deduplicate identical times (inactive slots at end)
         for (uint8_t i = 0; i + 1 < MAX_ALARMS; ++i) {
             for (uint8_t j = i + 1; j < MAX_ALARMS; ++j) {
                 bool ai = (_cfg->alarms[i].daysMask & 0x80) != 0;
                 bool aj = (_cfg->alarms[j].daysMask & 0x80) != 0;
                 int ti = _cfg->alarms[i].hour * 60 + _cfg->alarms[i].minute;
                 int tj = _cfg->alarms[j].hour * 60 + _cfg->alarms[j].minute;
+                if (ai && aj && ti == tj) {
+                    _cfg->alarms[j].daysMask = 0x7F;
+                    _cfg->alarms[j].enabled  = false;
+                    aj = false;
+                }
                 if ((!ai && aj) || (ai && aj && tj < ti)) {
                     AlarmSlot tmp = _cfg->alarms[i];
                     _cfg->alarms[i] = _cfg->alarms[j];

@@ -23,7 +23,7 @@ void SettingsManager::load(LoftieSettings &s) {
     if (s.snoozeMin < 1 || s.snoozeMin > 30) s.snoozeMin = 9;
     s.sunriseFade   = g_prefs.getBool("sunFade", true);
     s.sunriseSec    = g_prefs.getUShort("sunSec", 30);
-    if (s.sunriseSec < 5 || s.sunriseSec > 300) s.sunriseSec = 30;
+    if (s.sunriseSec < 5 || s.sunriseSec > 60) s.sunriseSec = 30;
     s.redMode       = g_prefs.getBool("red", false);
     s.use24h        = g_prefs.getBool("use24h", false);
     s.useCelsius    = g_prefs.getBool("useC", false);
